@@ -1,0 +1,9 @@
+.agents/
+.claude/
+docs/
+GLOSSARY.md
+AGENTS.md
+skills-lock.json
+pnpm-lock.yaml
+dist/
+node_modules/
