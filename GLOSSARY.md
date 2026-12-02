@@ -22,6 +22,10 @@ _Avoid_: available / unavailable, owned
 A change to a chosen recipe requested in conversation ("sin horno", "para 6 personas", "versión vegana") that produces a new **Recipe Card** replacing the previous one.
 _Avoid_: edit, modification, variant
 
+**Adaptation Chat** *(conversación)*:
+The conversation about one chosen **Recipe Card**, made of the **Person**'s messages, the replies, and the **Adaptations** they produce. Choosing a recipe again starts a new one.
+_Avoid_: session, thread, history
+
 **Favourite** *(favorita)*:
 A **Recipe Card** a **Person** has saved, kept as a snapshot of the card at the moment it was saved.
 _Avoid_: bookmark, saved recipe
