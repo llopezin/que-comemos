@@ -61,9 +61,17 @@ _Avoid_: filtered recipe, blocked recipe
 ### Model
 
 **AI Client** *(cliente de IA)*:
-The single part of the app that talks to Claude, behind the app's own interface, so the model can be changed or replaced by a test double.
+The single part of the app that talks to Claude, behind the app's own interface, so the model can be changed or replaced by a test double. The model judge used by the evals is not part of the app and does not go through it.
 _Avoid_: LLM service, Claude wrapper, provider
 
 **Eval Case** *(caso de evaluación)*:
 One fixed, versioned input (**Ingredient List**, **Allergy Profile**, optionally an **Adaptation** request) with the criteria its output must meet, run against real Claude.
 _Avoid_: test case, fixture, sample
+
+**Eval Run** *(ejecución de evals)*:
+One execution of every **Eval Case**, each run several times, against one set of prompt versions and models, scored and compared with the **Baseline**.
+_Avoid_: eval pass, test run, benchmark
+
+**Baseline** *(referencia)*:
+The **Eval Run** kept as the reference later runs are compared against. Only an Eval Run that passes the allergen gate can become one.
+_Avoid_: golden run, snapshot, reference run
