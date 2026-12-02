@@ -24,13 +24,21 @@ _Avoid_: edit, modification, variant
 
 ### Safety
 
+**Allergen** *(alérgeno)*:
+One of the 14 substances EU law requires food to declare (gluten, crustáceos, huevo, pescado, cacahuetes, soja, leche, frutos de cáscara, apio, mostaza, sésamo, sulfitos, altramuces, moluscos). The app checks no others.
+_Avoid_: allergy (that is the person's condition, not the substance), trigger
+
 **Allergy Profile** *(perfil de alergias)*:
-The allergies and intolerances a person declares, which every **Recipe Card** must respect.
+The entries a person ticks from a fixed list: the 14 **Allergens** plus lactose intolerance, which is kept separate from milk allergy. Every **Recipe Card** must respect it. Free-text allergies are not part of it.
 _Avoid_: dietary preferences, restrictions
 
 **Allergen Check** *(comprobación de alérgenos)*:
-The check, done in code and independent of the model, of a **Recipe Card**'s ingredients against the **Allergy Profile**.
+The check, done in code, of a **Recipe Card** against the **Allergy Profile**. The card's **Allergens** are everything the model declares plus everything the app's own term list finds in the ingredient names. A card that conflicts is never shown.
 _Avoid_: allergen filter, safety check
+
+**Discarded Recipe** *(receta descartada)*:
+A **Recipe Card** the **Allergen Check** rejected. A proposed card is dropped and counted in a notice. An **Adaptation** is refused, and the previous card stays.
+_Avoid_: filtered recipe, blocked recipe
 
 ### Model
 
