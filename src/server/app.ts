@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { AiClientFactory } from "./ai-client-factory";
 import type { Config } from "./config";
 
 export interface Clock {
@@ -20,6 +21,8 @@ export interface AppDeps {
   clock: Clock;
   random: Random;
   logger: Logger;
+  /** Called only when a route needs the AI Client, never at startup. */
+  aiClientFactory: AiClientFactory;
 }
 
 export function createApp(_deps: AppDeps) {

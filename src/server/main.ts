@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { createAiClientFactory } from "./ai-client-factory";
 import { createApp, type Logger } from "./app";
 import { loadConfig } from "./config";
 
@@ -18,6 +19,12 @@ const app = createApp({
   clock: { now: () => new Date() },
   random: Math.random,
   logger,
+  // The only place the real AI Client is constructed. Tests never reach it.
+  aiClientFactory: createAiClientFactory(config, () => {
+    // The SDK-backed adapter (maxRetries: 0, openTelemetry: false) lands in
+    // Build spec: Recipe proposals.
+    throw new Error("The Anthropic AI Client adapter is not built yet.");
+  }),
 });
 
 const server = new Hono();
