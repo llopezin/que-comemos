@@ -1,0 +1,43 @@
+# ¿Qué cocino con esto?
+
+A web app that proposes recipes from the ingredients a person has at home, and adapts a chosen recipe through conversation. Terms are in English; the Spanish word used in the UI and the brief is given in parentheses.
+
+## Language
+
+### Cooking
+
+**Ingredient List** *(lista de ingredientes)*:
+The free-text list of ingredients a person types in, in no fixed format. Entered afresh each time; the app does not track stock over time.
+_Avoid_: Pantry, Pantry List, inventory
+
+**Recipe Card** *(ficha)*:
+The structured form every recipe is shown in: name, estimated time, servings, ingredients with quantities, numbered steps and allergens.
+_Avoid_: recipe JSON, result
+
+**Have / Missing** *(lo que hay / lo que falta)*:
+The split of a **Recipe Card**'s ingredients into those already in the **Ingredient List** and those the person would need to buy.
+_Avoid_: available / unavailable, owned
+
+**Adaptation** *(adaptación)*:
+A change to a chosen recipe requested in conversation ("sin horno", "para 6 personas", "versión vegana") that produces a new **Recipe Card** replacing the previous one.
+_Avoid_: edit, modification, variant
+
+### Safety
+
+**Allergy Profile** *(perfil de alergias)*:
+The allergies and intolerances a person declares, which every **Recipe Card** must respect.
+_Avoid_: dietary preferences, restrictions
+
+**Allergen Check** *(comprobación de alérgenos)*:
+The check, done in code and independent of the model, of a **Recipe Card**'s ingredients against the **Allergy Profile**.
+_Avoid_: allergen filter, safety check
+
+### Model
+
+**AI Client** *(cliente de IA)*:
+The single part of the app that talks to Claude, behind the app's own interface, so the model can be changed or replaced by a test double.
+_Avoid_: LLM service, Claude wrapper, provider
+
+**Eval Case** *(caso de evaluación)*:
+One fixed, versioned input (**Ingredient List**, **Allergy Profile**, optionally an **Adaptation** request) with the criteria its output must meet, run against real Claude.
+_Avoid_: test case, fixture, sample
