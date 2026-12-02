@@ -109,10 +109,10 @@ if (call) {
 
 Points that shape the design:
 
-- **`auto` does not guarantee a call.** When the user asks for an Adaptation, the system prompt must tell the model to call `update_recipe`, and the code must check whether a `tool_use` block arrived. Retry or tell the user if it did not ([Opus 5.5 migration guide](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide)).
-- **Every `tool_use` must be answered by a `tool_result`** in the next user message before the conversation continues ([Tool use overview](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)). There are two options, and this is a **design decision for the spec**:
+- **`auto` does not guarantee a call.** When the user asks for an Adaptation, the system prompt must tell the model to call `update_recipe`, and the code must check whether a `tool_use` block arrived. Retry or tell the user if it did not. This point comes from the `claude-api` skill. The [Opus 5.5 migration guide](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide) only says forced choice is rejected.
+- **Every `tool_use` must be answered by a `tool_result`** in the very next user message, with the `tool_result` blocks *first* in that message's content ([Handle tool calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls)). There are two options, and this is a **design decision for the spec**:
   - **(a)** Send `{type:"tool_result", tool_use_id, content:"applied"}` immediately in a second call, so the model can write a short confirmation. This adds latency and tokens.
-  - **(b)** Store it and prepend it to the next user message.
+  - **(b)** Hold it and put it first in the user's next chat message.
   - If the Allergen Check rejects the card, return `is_error: true` with the reason, so the model can try again.
 - **`eager_input_streaming: true`** on the tool streams the card's JSON as it is generated, without the server buffering and validating each parameter ([Fine-grained tool streaming](https://platform.claude.com/docs/en/agents-and-tools/tool-use/fine-grained-tool-streaming)).
   - The skill recommends it by default for streamed client tools.
@@ -126,6 +126,12 @@ Points that shape the design:
   - Set `output_config.effort` explicitly. `low` is the skill's suggestion for chat; the evals should decide.
 - **Sampling parameters are not accepted.** `temperature`, `top_p` and `top_k` must be omitted on Opus 5.5, which is the same migration guide. Eval Cases cannot pin temperature.
 - **Errors mid-stream are not retried.** After the 200, an API error arrives as an SSE `error` event. The SDK throws it as `APIError` (with no useful status) and **does not retry** ([Handle errors](https://platform.claude.com/docs/en/api/handle-errors#handle-an-error-in-a-stream)). Branch on `err.type`, for example `"overloaded_error"`.
+- **The conversation must be append-only (preserved thinking on Opus 5.5).** Thinking blocks are tied to the model and the conversation. If code edits the `system` prompt, `tools`, or earlier messages mid-conversation, those blocks fail a prefix check, which "might or might not result in a 400" ([Opus 5.5 migration guide](https://platform.claude.com/docs/en/models/opus-5-5/migration-guide), "Thinking blocks are tied to the model and the conversation"; [Prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). For the AI Client this means:
+  - Persist each assistant turn's full `content`, including thinking blocks with their signatures and any `tool_use`, and replay it unchanged.
+  - Never rewrite an earlier turn to swap in the current Recipe Card. The latest card lives in our state, not in an edited history.
+  - Keep `system` and `tools` fixed for the life of a conversation. If the Allergy Profile changes mid-chat, append it as a new message; Opus 5.5 accepts a mid-conversation `role: "system"` message for this.
+  - Eval Cases with an Adaptation step should not splice in hand-written assistant turns that contain thinking blocks.
+  - **[version]** The skill says enforcement depends on account creation date (accounts created on or after 2026-08-31). Assume it is enforced.
 - **[version]** The tool runner (`client.beta.messages.toolRunner` + `betaZodTool`) is beta. Because `update_recipe` is a single-call "apply" tool with no loop, a plain `messages.stream()` is the simpler fit.
 
 ## 3. Cancelling an in-flight request
@@ -266,5 +272,6 @@ for await (const ev of stream) {
 - **Errors:** https://platform.claude.com/docs/en/api/errors
 - **Prompt caching:** https://platform.claude.com/docs/en/build-with-claude/prompt-caching
 - **Claude Opus 5.5 migration guide:** https://platform.claude.com/docs/en/models/opus-5-5/migration-guide
-- **Tool use overview:** https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+- **Handle tool calls:** https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+- **Prefix checks on thinking blocks:** https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 - **`claude-api` skill** (bundled 2.1.334, model table cached 2026-11-03). Used for orientation, with each claim checked against the pages above. Skill-only claims are marked **[version]**.
