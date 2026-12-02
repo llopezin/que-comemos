@@ -22,6 +22,20 @@ _Avoid_: available / unavailable, owned
 A change to a chosen recipe requested in conversation ("sin horno", "para 6 personas", "versión vegana") that produces a new **Recipe Card** replacing the previous one.
 _Avoid_: edit, modification, variant
 
+**Favourite** *(favorita)*:
+A **Recipe Card** a **Person** has saved, kept as a snapshot of the card at the moment it was saved.
+_Avoid_: bookmark, saved recipe
+
+### People
+
+**Person** *(persona)*:
+Whoever uses the app from one browser, known only by an anonymous id; there are no accounts.
+_Avoid_: user, account, session, visitor
+
+**Usage Limit** *(límite de uso)*:
+The most a **Person** may spend on Claude in one day, counted as estimated cost.
+_Avoid_: quota, rate limit, credits
+
 ### Safety
 
 **Allergy Profile** *(perfil de alergias)*:
