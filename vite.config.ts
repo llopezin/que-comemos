@@ -1,17 +1,21 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
-const apiPort = process.env.PORT ?? "8787";
+export default defineConfig(({ mode }) => {
+  // Read PORT the same way the server does (shell env, then .env), so the proxy follows it.
+  const env = loadEnv(mode, process.cwd(), "");
+  const apiPort = env.PORT ?? "8787";
 
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    proxy: {
-      "/api": `http://localhost:${apiPort}`,
+  return {
+    plugins: [react()],
+    server: {
+      proxy: {
+        "/api": `http://localhost:${apiPort}`,
+      },
     },
-  },
-  build: {
-    outDir: "dist/client",
-    emptyOutDir: true,
-  },
+    build: {
+      outDir: "dist/client",
+      emptyOutDir: true,
+    },
+  };
 });
