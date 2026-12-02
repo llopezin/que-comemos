@@ -100,7 +100,7 @@ export const COPY = {
   disclaimer: 'Información orientativa. Revisa siempre las etiquetas de los productos.', // brief
   profileHelp: 'Solo comprobamos estos 15. Si tienes otra alergia, revisa tú las etiquetas.', // ★ #7
   profileDevice: 'Se guarda solo en este navegador.', // ★ #6 consequence
-  discarded: (n: number) => `Hemos descartado ${n} receta${n > 1 ? 's' : ''} que no encajaban con tu perfil de alergias.`, // ★ #7
+  discarded: (n: number) => n === 1 ? 'Hemos descartado 1 receta que no encajaba con tu perfil de alergias.' : `Hemos descartado ${n} recetas que no encajaban con tu perfil de alergias.`, // ★ #7, plural fixed in #8
   allDiscarded: 'No hemos encontrado recetas seguras con estos ingredientes para tu perfil.', // ★ #7
   usagePerson: 'Has llegado al límite de uso de hoy. Vuelve a partir de las 00:00.', // ★ #6
   usageIp: 'Demasiadas peticiones seguidas; espera unos minutos.', // ★ #6

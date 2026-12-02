@@ -1,8 +1,8 @@
 // PROTOTYPE — Variant B "Mesa de trabajo": persistent left sidebar (profile always visible + list),
 // main area shows a grid of proposals; choosing splits main into card | chat side by side.
 // Errors = a status strip at the top of the main area. Have/Missing = inline tag per line.
-// Disclaimer = fixed under the app header, always on screen.
-import { Bubble, Composer, Disclaimer, LimitBanner, ProfileChecklist, RecipeCardView } from './bits';
+// Round 1 applied: split Have/Missing, mini-cards for proposals, disclaimer on card + above proposals, summary chip.
+import { Bubble, Composer, Disclaimer, LimitBanner, MiniCard, ProfileChecklist, RecipeCardView } from './bits';
 import { COPY, MAX_INPUT, type Proto } from './model';
 
 export const nameB = 'Mesa de trabajo';
@@ -10,7 +10,8 @@ export const nameB = 'Mesa de trabajo';
 export function VariantB({ p }: { p: Proto }) {
   return (
     <div className="vb">
-      <header className="vb-head"><h1>¿Qué cocino con esto?</h1><Disclaimer compact /></header>
+      <header className="vb-head"><h1>¿Qué cocino con esto?</h1>
+        <span className="chip">Alergias: {[...p.profile].join(', ') || 'ninguna'}</span></header>
       <aside className="vb-side">
         <h3>Lo que tienes</h3>
         <textarea rows={6} value={p.ingredients} onChange={(e) => p.setIngredients(e.target.value)}
@@ -45,12 +46,10 @@ export function VariantB({ p }: { p: Proto }) {
         ) : (
           <>
             {p.discarded > 0 && <p className="discarded">{COPY.discarded(p.discarded)}</p>}
+            <Disclaimer />
             <div className="grid">
               {p.proposals.map((c) => (
-                <div key={c.id} className="vb-prop">
-                  <RecipeCardView card={c} haveStyle="inline" extras={false} />
-                  <button className="primary" onClick={() => p.choose(c)}>Cocinar esta</button>
-                </div>
+                <MiniCard key={c.id} card={c} onChoose={() => p.choose(c)} />
               ))}
             </div>
           </>
@@ -65,7 +64,7 @@ export function VariantB({ p }: { p: Proto }) {
               ))}
             </div>
             <div className="vb-split">
-              <RecipeCardView card={p.card} changed={p.changed} haveStyle="inline" pending={p.cardPending} />
+              <RecipeCardView card={p.card} changed={p.changed} haveStyle="split" pending={p.cardPending} />
               <div className="vb-chat">
                 <h3>Adáptala</h3>
                 <p className="hint">{COPY.newChat}</p>

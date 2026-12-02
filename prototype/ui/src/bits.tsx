@@ -54,6 +54,7 @@ export function RecipeCardView({ card, changed, haveStyle, pending, extras = tru
       <h3>Pasos</h3>
       <ol>{card.steps.map((s) => <li key={s}>{s}</li>)}</ol>
       <p className="allergens"><b>Alérgenos:</b> {card.allergens.length ? card.allergens.join(', ') : 'ninguno detectado'}</p>
+      {extras && <Disclaimer compact />}
       {extras && (
         <div className="extras">
           <button className="ghost" title="Stretch: favoritas">☆ Guardar</button>
