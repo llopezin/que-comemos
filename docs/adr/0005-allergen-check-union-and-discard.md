@@ -18,3 +18,4 @@ The Allergy Profile is the 14 EU allergens plus a separate "Intolerancia a la la
 
 - An ingredient the dictionary doesn't recognise passes. It is counted, but its term is never recorded, except under the debug content-capture flag. Growing the dictionary is ongoing work.
 - The model must tag what a qualified product actually contains, not its base word. If it tags "pan sin gluten" as gluten, the card is discarded. This is a prompt concern, and an Eval Case covers it.
+- **Amended by "Prompt design":** the model tags "leche sin lactosa" truthfully as milk. So the "sin lactosa" qualifier also applies to the model's declaration on that same ingredient line, and only for the lactose-intolerance entry. Without this, every lactose-intolerant person would lose those cards, which defeats the separate entry. A milk-allergic profile still flags the line. "Sin gluten" stays a prompt concern, because the product truly contains no gluten.
