@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { createLogger } from "./logger";
+
+function captureLogger() {
+  const lines: string[] = [];
+  const logger = createLogger({
+    destination: { write: (chunk: string) => void lines.push(chunk) },
+  });
+  return { logger, output: () => lines.join("") };
+}
+
+describe("createLogger", () => {
+  it("writes one JSON object per line", () => {
+    const { logger, output } = captureLogger();
+
+    logger.info({ port: 8787 }, "server listening");
+    logger.warn({ attempt: 2 }, "retrying");
+
+    const records = output()
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(records).toMatchObject([
+      { level: "info", port: 8787, msg: "server listening" },
+      { level: "warn", attempt: 2, msg: "retrying" },
+    ]);
+  });
+
+  it("redacts auth headers and the API key", () => {
+    const { logger, output } = captureLogger();
+
+    logger.info(
+      {
+        req: {
+          headers: {
+            authorization: "Bearer secret-bearer-token",
+            "x-api-key": "sk-ant-header-key",
+            cookie: "qc_pid=secret-cookie",
+          },
+        },
+        config: { anthropicApiKey: "sk-ant-config-key" },
+        anthropicApiKey: "sk-ant-top-level-key",
+      },
+      "request",
+    );
+
+    const text = output();
+    expect(text).not.toContain("secret-bearer-token");
+    expect(text).not.toContain("sk-ant-header-key");
+    expect(text).not.toContain("secret-cookie");
+    expect(text).not.toContain("sk-ant-config-key");
+    expect(text).not.toContain("sk-ant-top-level-key");
+    expect(JSON.parse(text)).toMatchObject({ msg: "request" });
+  });
+});
