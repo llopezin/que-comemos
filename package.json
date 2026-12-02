@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"tsx watch src/server/main.ts\"",
-    "build": "tsc -b && vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/main.js",
+    "build": "tsc -b && vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --outfile=dist/server/main.js",
     "start": "node dist/server/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
