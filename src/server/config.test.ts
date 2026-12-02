@@ -29,6 +29,31 @@ describe("loadConfig", () => {
       environment: "production",
       anthropicApiKey: "sk-test",
       otlpEndpoint: "http://localhost:4318",
+      captureContent: false,
+    });
+  });
+
+  describe("content capture", () => {
+    it("is off when the env does not ask for it", () => {
+      expect(loadConfig({}).captureContent).toBe(false);
+    });
+
+    it("follows OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT outside production", () => {
+      const config = loadConfig({
+        NODE_ENV: "development",
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "true",
+      });
+
+      expect(config.captureContent).toBe(true);
+    });
+
+    it("is forced off in production even when the env asks for it", () => {
+      const config = loadConfig({
+        NODE_ENV: "production",
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "true",
+      });
+
+      expect(config.captureContent).toBe(false);
     });
   });
 

@@ -9,16 +9,26 @@ export interface Config {
   anthropicApiKey: string | undefined;
   /** Optional: telemetry is dropped when no collector is configured. */
   otlpEndpoint: string | undefined;
+  /**
+   * Whether GenAI spans may carry prompts and completions. Always false in
+   * production, whatever the env says, so a misconfiguration can't leak an
+   * Allergy Profile (ADR 0003).
+   */
+  captureContent: boolean;
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
 export function loadConfig(env: Env): Config {
+  const environment = parseEnvironment(optional(env.NODE_ENV));
   return {
     port: parsePort(optional(env.PORT)),
-    environment: parseEnvironment(optional(env.NODE_ENV)),
+    environment,
     anthropicApiKey: optional(env.ANTHROPIC_API_KEY),
     otlpEndpoint: optional(env.OTEL_EXPORTER_OTLP_ENDPOINT),
+    captureContent:
+      environment !== "production" &&
+      optional(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT)?.toLowerCase() === "true",
   };
 }
 
