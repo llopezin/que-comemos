@@ -47,7 +47,9 @@ describe("lint boundary zones", () => {
     ["src test ↛ evals", "src/server/probe.test.ts", targets.evals],
     ["client test ↛ evals", "src/client/probe.test.tsx", targets.evals],
   ])("rejects %s", async (_zone, importer, imported) => {
-    expect(await zoneErrors(importer, imported)).toHaveLength(1);
+    const errors = await zoneErrors(importer, imported);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.severity).toBe(2);
   });
 
   it.each([
