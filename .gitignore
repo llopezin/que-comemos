@@ -4,3 +4,4 @@ node_modules/
 !.env.example
 .claude/settings.local.json
 .DS_Store
+.claude/worktrees/
