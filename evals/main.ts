@@ -69,7 +69,8 @@ function startTraces(endpoint: string | undefined): {
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   const tracerProvider = new SdkTracerProvider({
     resource: resourceFromAttributes({
-      "service.name": process.env.OTEL_SERVICE_NAME ?? "quecomemos-evals",
+      // Not OTEL_SERVICE_NAME: `.env` may name the API, and eval traces must not mix with its traffic.
+      "service.name": "quecomemos-evals",
     }),
     spanProcessors: [
       new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }) }),
