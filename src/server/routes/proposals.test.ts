@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { createFakeAiClient, type Script } from "../../../test/support/fake-ai-client";
+import { cards, success } from "../../../test/support/scenarios";
+import { testDeps } from "../../../test/support/server-deps";
+import { readSseEvents } from "../../../test/support/sse";
+import { createApp } from "../app";
+
+function setup(scripts: readonly Script[] = []) {
+  const ai = createFakeAiClient(scripts);
+  const app = createApp(testDeps({ aiClientFactory: () => ai }));
+  return { ai, app };
+}
+
+function post(body: unknown, headers: Record<string, string> = {}) {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  };
+}
+
+describe("POST /api/proposals, success (row 1)", () => {
+  it("streams one result event with the shown cards", async () => {
+    const { app } = setup(success.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: success.allergies }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^text\/event-stream/);
+    expect(readSseEvents(await res.text())).toEqual([
+      {
+        event: "result",
+        data: {
+          discarded: 0,
+          cards: [
+            { ...cards.tortilla, allergens: ["eggs"] },
+            { ...cards.arrozConTomate, allergens: ["eggs"] },
+            { ...cards.revuelto, allergens: ["eggs", "milk"] },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("passes the Ingredient List and the deduplicated Allergy Profile to the AI Client", async () => {
+    const { ai, app } = setup(success.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: ["peanuts", "milk", "peanuts"] }),
+    );
+    await res.text();
+
+    expect(ai.calls.map((call) => call.input)).toEqual([
+      { ingredientList: success.ingredients, allergyProfile: ["peanuts", "milk"] },
+    ]);
+  });
+});
+
+describe("the qc_pid Person cookie", () => {
+  const PID = /^qc_pid=([0-9a-f-]{36});/;
+
+  it("is issued on a proposals response when missing: httpOnly, SameSite=Lax, about a year", async () => {
+    const { app } = setup(success.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: [] }),
+    );
+    await res.text();
+
+    const cookie = res.headers.get("set-cookie") ?? "";
+    expect(cookie).toMatch(PID);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).toContain("Path=/");
+    expect(cookie).toContain(`Max-Age=${String(365 * 24 * 60 * 60)}`);
+  });
+
+  it("is issued on every /api response, not only proposals", async () => {
+    const { app } = setup();
+
+    const res = await app.request("/api/health");
+
+    expect(res.headers.get("set-cookie")).toMatch(PID);
+  });
+
+  it("gives each new Person a different id", async () => {
+    const { app } = setup();
+
+    const first = (await app.request("/api/health")).headers.get("set-cookie");
+    const second = (await app.request("/api/health")).headers.get("set-cookie");
+
+    expect(first?.match(PID)?.[1]).not.toEqual(second?.match(PID)?.[1]);
+  });
+
+  it("is not reissued when the request carries a valid one", async () => {
+    const { app } = setup();
+
+    const res = await app.request("/api/health", {
+      headers: { cookie: "qc_pid=4f6c1a52-3b9e-4d1a-9c7e-2b8f0e5d6a31" },
+    });
+
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("is reissued when the one sent is invalid", async () => {
+    const { app } = setup();
+
+    const res = await app.request("/api/health", { headers: { cookie: "qc_pid=not-an-id" } });
+
+    expect(res.headers.get("set-cookie")).toMatch(PID);
+  });
+});
+
+describe("POST /api/proposals, input validation (row 12)", () => {
+  const tooLong = "a".repeat(1001);
+
+  it.each([
+    ["an empty list", "", "empty"],
+    ["a whitespace-only list", "  \n\t ", "empty"],
+    ["a list over 1,000 code points", tooLong, "too_long"],
+  ])("answers 400 for %s and never calls the AI Client", async (_case, ingredients, reason) => {
+    const { ai, app } = setup();
+
+    const res = await app.request("/api/proposals", post({ ingredients, allergies: [] }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "validation", field: "ingredients", reason, max: 1000 });
+    expect(ai.calls).toHaveLength(0);
+  });
+
+  it("accepts exactly 1,000 code points, counting an emoji as one", async () => {
+    const { app } = setup(success.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: "🥚".repeat(1000), allergies: [] }),
+    );
+
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["an unknown allergy id", ["kiwi"]],
+    ["a malformed allergies field", "peanuts"],
+    ["a missing allergies field", undefined],
+  ])("answers 400 for %s and never calls the AI Client", async (_case, allergies) => {
+    const { ai, app } = setup();
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "validation", field: "allergies", reason: "invalid" });
+    expect(ai.calls).toHaveLength(0);
+  });
+
+  it("answers 400 on the ingredients field for a body that isn't JSON", async () => {
+    const { ai, app } = setup();
+
+    const res = await app.request("/api/proposals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ field: "ingredients", reason: "empty" });
+    expect(ai.calls).toHaveLength(0);
+  });
+});
