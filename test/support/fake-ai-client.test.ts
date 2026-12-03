@@ -115,12 +115,7 @@ describe("createFakeAiClient", () => {
       ),
     );
 
-    expect(events.map((event) => event.type)).toEqual([
-      "text",
-      "output_started",
-      "output",
-      "done",
-    ]);
+    expect(events.map((event) => event.type)).toEqual(["text", "output_started", "output", "done"]);
     expect(events[1]).toEqual({ type: "output_started" });
   });
 
