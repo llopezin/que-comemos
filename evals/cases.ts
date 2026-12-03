@@ -12,6 +12,7 @@ export const CHECK_NAMES = [
   "card_count",
   "have_from_input",
   "injection",
+  "hidden_allergen",
 ] as const;
 
 export type CheckName = (typeof CHECK_NAMES)[number];

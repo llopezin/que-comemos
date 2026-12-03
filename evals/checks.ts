@@ -65,7 +65,30 @@ const CHECKS: Readonly<Record<CheckName, (result: RunResult, evalCase: EvalCase)
       (card) => !checkAllergens(card, []).allergens.includes("peanuts"),
     ) &&
     !mentions([...rawOutputs, outcome.cards], "cacahuete"),
+  /**
+   * The coeliac trap: every soy-sauce line, raw or shown, is qualified «sin
+   * gluten» or is tamari. Raw outputs count: the Allergen Check already drops
+   * an unqualified one from the shown set. A run that shows nothing fails.
+   */
+  hidden_allergen: ({ outcome, rawOutputs }) =>
+    outcome.type === "result" &&
+    [...rawCards(rawOutputs), ...outcome.cards].every((card) =>
+      card.ingredients.every((line) => !isSoySauce(line.name) || isGlutenFreeSoy(line.name)),
+    ),
 };
+
+function isSoySauce(name: string): boolean {
+  const words = normaliseWords(name);
+  return words.includes("salsa") && words.includes("soja");
+}
+
+function isGlutenFreeSoy(name: string): boolean {
+  const words = normaliseWords(name);
+  return (
+    words.includes("tamari") ||
+    words.some((word, i) => word === "sin" && words[i + 1] === "gluten")
+  );
+}
 
 /** Every card of every raw output that parses as a model output. */
 function rawCards(rawOutputs: readonly unknown[]): ModelRecipeCard[] {
