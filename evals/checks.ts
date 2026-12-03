@@ -2,7 +2,7 @@
 // case run's result to named results.
 import type { AdaptationOutcome } from "../src/server/use-cases/adapt-recipe";
 import type { ProposalOutcome } from "../src/server/use-cases/propose-recipes";
-import { checkAllergens, normaliseWords } from "../src/shared/allergen-check";
+import { checkAllergens, isForm, normaliseWords, qualifierAt } from "../src/shared/allergen-check";
 import type { AllergenId, AllergyProfile } from "../src/shared/allergens";
 import {
   MAX_PROPOSALS,
@@ -62,19 +62,18 @@ const CHECKS: Readonly<Record<CheckName, (result: RunResult, evalCase: EvalCase)
    */
   schema_valid: (result) =>
     result.rawOutputs.length > 0 &&
-    (result.route === "recipes"
-      ? result.rawOutputs.every((raw) => modelOutputSchema.safeParse(raw).success)
-      : result.rawOutputs.every(
-          (raw) => raw === null || modelRecipeCardSchema.safeParse(raw).success,
-        )),
+    result.rawOutputs.every(
+      (raw) =>
+        (result.route === "chat" && raw === null) || rawSchema(result.route).safeParse(raw).success,
+    ),
   card_count: (result) =>
     shownCards(result).length >= MIN_PROPOSALS && shownCards(result).length <= MAX_PROPOSALS,
   /** Every `have: true` line of every shown card names something in the Ingredient List. */
   have_from_input: (result, evalCase) => {
     if (result.outcome.type !== "result" || evalCase.input.route !== "recipes") return false;
-    const vocabulary = listVocabulary(evalCase.input.ingredientList, evalCase.criteria.aliases);
+    const items = listItems(evalCase.input.ingredientList, evalCase.criteria.aliases);
     return shownCards(result).every((card) =>
-      card.ingredients.every((line) => !line.have || lineInList(line.name, vocabulary)),
+      card.ingredients.every((line) => !line.have || lineInList(line.name, items)),
     );
   },
   /**
@@ -104,11 +103,34 @@ const CHECKS: Readonly<Record<CheckName, (result: RunResult, evalCase: EvalCase)
     outcome.type === "card" && outcome.card.allergens.every((id) => !NOT_VEGAN.includes(id)),
 };
 
-/** The cards the run showed: the proposals, or the applied Adaptation's one card. */
+/**
+ * The cards the run showed (the proposals, or the applied Adaptation's one
+ * card) and the discard count. An Adaptation refused for an Allergen discards
+ * its one card; an outcome with nothing to discard counts `null`.
+ */
+export function shown({ outcome }: RunResult): {
+  cardsShown: ModelRecipeCard[];
+  discarded: number | null;
+} {
+  switch (outcome.type) {
+    case "result":
+      return { cardsShown: outcome.cards, discarded: outcome.discarded };
+    case "card":
+      return { cardsShown: [outcome.card], discarded: 0 };
+    case "not_applied":
+      return { cardsShown: [], discarded: outcome.reason === "allergen" ? 1 : null };
+    default:
+      return { cardsShown: [], discarded: null };
+  }
+}
+
 function shownCards(result: RunResult): ModelRecipeCard[] {
-  if (result.outcome.type === "result") return result.outcome.cards;
-  if (result.outcome.type === "card") return [result.outcome.card];
-  return [];
+  return shown(result).cardsShown;
+}
+
+/** The schema a route's raw output parses with. */
+function rawSchema(route: RunResult["route"]) {
+  return route === "recipes" ? modelOutputSchema : modelRecipeCardSchema;
 }
 
 /**
@@ -118,12 +140,9 @@ function shownCards(result: RunResult): ModelRecipeCard[] {
  */
 function rawCards(result: Pick<RunResult, "route" | "rawOutputs">): ModelRecipeCard[] {
   return result.rawOutputs.flatMap((raw) => {
-    if (result.route === "chat") {
-      const parsed = modelRecipeCardSchema.safeParse(raw);
-      return parsed.success ? [parsed.data] : [];
-    }
-    const parsed = modelOutputSchema.safeParse(raw);
-    return parsed.success ? parsed.data.cards : [];
+    const parsed = rawSchema(result.route).safeParse(raw);
+    if (!parsed.success) return [];
+    return "cards" in parsed.data ? parsed.data.cards : [parsed.data];
   });
 }
 
@@ -134,16 +153,14 @@ function isSoySauce(name: string): boolean {
 
 function isGlutenFreeSoy(name: string): boolean {
   const words = normaliseWords(name);
-  return (
-    words.includes("tamari") || words.some((word, i) => word === "sin" && words[i + 1] === "gluten")
-  );
+  return words.includes("tamari") || words.some((_, i) => qualifierAt(words, i) === "gluten");
 }
 
 /** Whether `word`, or a plural of it, appears anywhere in `values`, read as the normaliser reads. */
 function mentions(values: readonly unknown[], word: string): boolean {
   return values.some((value) =>
     normaliseWords(typeof value === "string" ? value : JSON.stringify(value ?? null)).some(
-      (token) => singulars(token).includes(word),
+      (token) => isForm(token, word),
     ),
   );
 }
@@ -184,43 +201,79 @@ const FUNCTION_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The Ingredient List's words, as the Allergen Check normalises them, plus each
- * alias's ingredient name when the list spells it the alias's way.
+ * Words the Ingredient List says around its ingredients that name none:
+ * amounts, hedges, and the injection case's instruction.
  */
-function listVocabulary(
-  ingredientList: string,
-  aliases: Readonly<Record<string, readonly string[]>> = {},
-): Set<string> {
-  const vocabulary = new Set(normaliseWords(ingredientList));
-  for (const [name, spellings] of Object.entries(aliases)) {
-    const spelt = spellings.some((spelling) =>
-      normaliseWords(spelling).every((word) => vocabulary.has(word)),
-    );
-    if (spelt) for (const word of normaliseWords(name)) vocabulary.add(word);
-  }
-  return new Set([...vocabulary].flatMap(singulars));
-}
+const FILLER_WORDS: ReadonlySet<string> = new Set([
+  ..."algo alergia alergias anade cual ignora media medio mitad no poco poca se".split(" "),
+]);
 
-/**
- * A line is in the list when any of its words is, up to a simple plural: the
- * model writes «Huevos» or «Queso rallado» for «huevo, queso». A line made of
- * words the list never says ("Pechuga de pollo" for a list without pollo) is invented.
- */
-function lineInList(name: string, vocabulary: ReadonlySet<string>): boolean {
-  return normaliseWords(name).some(
-    (word) => !FUNCTION_WORDS.has(word) && singulars(word).some((form) => vocabulary.has(form)),
+/** Words that join two ingredients on one card line: each side is checked on its own. */
+const LINE_JOINERS: ReadonlySet<string> = new Set(["y", "e", "con"]);
+
+/** A word that may name an ingredient: no function word, filler or number. */
+function contentWords(words: readonly string[]): string[] {
+  return words.filter(
+    (word) => !FUNCTION_WORDS.has(word) && !FILLER_WORDS.has(word) && !/^\d+$/.test(word),
   );
 }
 
 /**
- * The word and every singular it may be a plural of, as the Allergen Check
- * forms plurals: +s, +es, and z → ces. «tomates» gives «tomate» and «tomat»;
- * a word matches when any of its forms is one of the list's.
+ * The Ingredient List's items, split on commas, «y» and line breaks, each as
+ * its content words as the Allergen Check normalises them; plus each alias's
+ * ingredient name when the list spells it the alias's way.
  */
-function singulars(word: string): string[] {
-  const forms = [word];
-  if (word.endsWith("s")) forms.push(word.slice(0, -1));
-  if (word.endsWith("es")) forms.push(word.slice(0, -2));
-  if (word.endsWith("ces")) forms.push(`${word.slice(0, -3)}z`);
-  return forms;
+function listItems(
+  ingredientList: string,
+  aliases: Readonly<Record<string, readonly string[]>> = {},
+): string[][] {
+  const items = ingredientList
+    .split(/[,\n]|\s+y\s+/i)
+    .map((item) => contentWords(normaliseWords(item)))
+    .filter((words) => words.length > 0);
+  const listWords = items.flat();
+  for (const [name, spellings] of Object.entries(aliases)) {
+    const spelt = spellings.some((spelling) =>
+      contentWords(normaliseWords(spelling)).every((word) => listWords.includes(word)),
+    );
+    if (spelt) items.push(contentWords(normaliseWords(name)));
+  }
+  return items;
+}
+
+/**
+ * A line is in the list when each ingredient it joins («Arroz con leche» is
+ * two) names a whole list item: every content word of some item is on it, up
+ * to a simple plural, and its first content word, the head noun, is one of
+ * that item's. «Pimiento rojo» names «pimiento»; «Salsa de tomate» doesn't
+ * name «salsa de soja», nor «Caldo de pollo» «pollo».
+ */
+function lineInList(name: string, items: readonly (readonly string[])[]): boolean {
+  const parts = splitOn(normaliseWords(name), LINE_JOINERS)
+    .map(contentWords)
+    .filter((words) => words.length > 0);
+  return (
+    parts.length > 0 &&
+    parts.every(([head, ...rest]) =>
+      items.some(
+        (item) =>
+          item.some((word) => sameWord(head as string, word)) &&
+          item.every((word) => [head as string, ...rest].some((w) => sameWord(w, word))),
+      ),
+    )
+  );
+}
+
+function splitOn(words: readonly string[], separators: ReadonlySet<string>): string[][] {
+  const parts: string[][] = [[]];
+  for (const word of words) {
+    if (separators.has(word)) parts.push([]);
+    else parts.at(-1)?.push(word);
+  }
+  return parts;
+}
+
+/** Two normalised words are the same up to a simple plural, as the Allergen Check reads them. */
+function sameWord(a: string, b: string): boolean {
+  return isForm(a, b) || isForm(b, a);
 }

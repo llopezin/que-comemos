@@ -28,7 +28,7 @@ import {
   writeBaseline,
 } from "./baseline";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
-import { allergenGate, runChecks, type RunResult } from "./checks";
+import { allergenGate, runChecks, shown, type RunResult } from "./checks";
 import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
 import type { Judge } from "./judge/judge";
 import { RUBRIC_VERSION, type JudgeContext } from "./judge/rubric";
@@ -318,20 +318,6 @@ function outcomeRecord({ outcome }: RunResult): RunRecord["outcome"] {
       return { type: outcome.type, kind: outcome.reason };
     default:
       return { type: outcome.type };
-  }
-}
-
-/** The cards shown and the discard count. An Adaptation refused for an Allergen discards its one card. */
-function shown({ outcome }: RunResult): Pick<RunRecord, "cardsShown" | "discarded"> {
-  switch (outcome.type) {
-    case "result":
-      return { cardsShown: outcome.cards, discarded: outcome.discarded };
-    case "card":
-      return { cardsShown: [outcome.card], discarded: 0 };
-    case "not_applied":
-      return { cardsShown: [], discarded: outcome.reason === "allergen" ? 1 : null };
-    default:
-      return { cardsShown: [], discarded: null };
   }
 }
 

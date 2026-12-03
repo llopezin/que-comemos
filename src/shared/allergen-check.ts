@@ -66,7 +66,7 @@ function inOrder(ids: ReadonlySet<AllergenId>): AllergenId[] {
 
 // --- Reading one ingredient line -------------------------------------------
 
-type Qualifier = (typeof QUALIFIERS)[number];
+export type Qualifier = (typeof QUALIFIERS)[number];
 
 interface ReadLine {
   declared: ReadonlySet<AllergenId>;
@@ -113,8 +113,8 @@ function readLine(line: IngredientLine): ReadLine {
 
   for (let i = 0; i < tokens.length;) {
     const token = tokens[i] as string;
-    const qualifier = QUALIFIERS.find((q) => q === tokens[i + 1]);
-    if (token === "sin" && qualifier !== undefined) {
+    const qualifier = qualifierAt(tokens, i);
+    if (qualifier !== undefined) {
       // A qualifier is a break: its words match nothing and no phrase spans it.
       qualifiers.add(qualifier);
       current?.qualifiedBy.add(qualifier);
@@ -153,8 +153,20 @@ function matchesAt(term: readonly string[], tokens: readonly string[], at: numbe
   });
 }
 
-/** The word itself or a simple plural: +s, +es, and z → ces. */
-function isForm(token: string, word: string): boolean {
+/**
+ * The qualifier a «sin gluten» or «sin lactosa» starting at `at` names, if
+ * any. Exported so the evals read a qualifier as the check does.
+ */
+export function qualifierAt(tokens: readonly string[], at: number): Qualifier | undefined {
+  if (tokens[at] !== "sin") return undefined;
+  return QUALIFIERS.find((q) => q === tokens[at + 1]);
+}
+
+/**
+ * The normalised word itself or a simple plural of it: +s, +es, and z → ces.
+ * Exported so the evals fold plurals as the check does.
+ */
+export function isForm(token: string, word: string): boolean {
   if (token === word || token === `${word}s` || token === `${word}es`) return true;
   return word.endsWith("z") && token === `${word.slice(0, -1)}ces`;
 }

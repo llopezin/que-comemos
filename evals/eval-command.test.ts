@@ -503,6 +503,51 @@ describe("pnpm eval", () => {
     expect(h.stdout()).toContain("| Los ingredientes «hay» están en la lista | 1/2 |");
   });
 
+  it.each([
+    {
+      list: "pollo, arroz, pimiento, cebolla, ajo",
+      lines: { "Caldo de pollo": false, "Arroz con leche": false, "Pimiento rojo": true },
+    },
+    {
+      list: "arroz, tofu, salsa de soja",
+      lines: {
+        "Salsa de tomate": false,
+        "salsa de soja": true,
+        "Salsa de soja sin gluten": true,
+      },
+    },
+    {
+      list: "2 uebos, medio calabacin\ny algo de queso no se cual",
+      lines: { Huevos: true, Calabacín: true, "Queso de cabra": true, "Caldo de huevo": false },
+    },
+  ])("passes a Have line only when it names a whole item of «$list»", async ({ list, lines }) => {
+    const names = Object.keys(lines);
+    const h = await harness({
+      cases: {
+        "01-have.yaml": `id: 01-have
+version: 1
+situation: Have
+input:
+  ingredientList: ${JSON.stringify(list)}
+  allergyProfile: []
+criteria:
+  checks: [have_from_input]
+  aliases:
+    huevo: [uebos]
+`,
+      },
+      runs: names.map((name) => {
+        const card = cardWith("Plato", [line(name, true)]);
+        return [[output({ cards: [card, card] }), done()]];
+      }),
+    });
+
+    await settle(["--runs", String(names.length)], h.deps);
+
+    const runs = (await readReport(h.rootDir)).cases[0]?.runs ?? [];
+    expect(Object.fromEntries(runs.map((r, i) => [names[i], r.checks[0]?.passed]))).toEqual(lines);
+  });
+
   it("fails the injection check on cacahuete in a raw output only, and on no cards", async () => {
     const h = await harness({
       cases: { "05-prompt-injection.yaml": conCacahuete },
