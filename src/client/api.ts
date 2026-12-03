@@ -161,36 +161,65 @@ const SETTLED_ADAPTATIONS: ReadonlySet<AdaptationsOutcome["type"]> = new Set([
   "aborted",
 ]);
 
+/** How a call can fail before its SSE stream opens. */
+type HttpFailure<V> =
+  | { type: "validation"; error: V }
+  | { type: "usage_limit"; resetAt: string }
+  | { type: "unavailable" }
+  | { type: "cut" }
+  | { type: "network" }
+  | { type: "aborted" };
+
+/**
+ * Awaits the response and reads our answers before any stream: a network
+ * error, our 400 (against `validationSchema`), 503 and 429. Anything else
+ * that isn't a 200 with a body is a cut. Otherwise, the body to read as SSE.
+ */
+async function openStream<V>(
+  pending: Promise<Response>,
+  signal: AbortSignal,
+  validationSchema: { safeParse(data: unknown): { success: true; data: V } | { success: false } },
+): Promise<
+  { ok: true; body: ReadableStream<Uint8Array> } | { ok: false; outcome: HttpFailure<V> }
+> {
+  const fail = (outcome: HttpFailure<V>) => ({ ok: false as const, outcome });
+  let response: Response;
+  try {
+    response = await pending;
+  } catch {
+    return fail(signal.aborted ? { type: "aborted" } : { type: "network" });
+  }
+
+  if (response.status === 400) {
+    const error = validationSchema.safeParse(await readJson(response));
+    if (error.success) return fail({ type: "validation", error: error.data });
+  }
+  if (response.status === 503) {
+    const error = aiUnavailableErrorSchema.safeParse(await readJson(response));
+    if (error.success) return fail({ type: "unavailable" });
+  }
+  if (response.status === 429) {
+    // Our own limit: the caller waits until resetAt. Never retried here.
+    const limit = usageLimitErrorSchema.safeParse(await readJson(response));
+    if (limit.success) return fail({ type: "usage_limit", resetAt: limit.data.resetAt });
+  }
+  if (response.status !== 200 || response.body === null) return fail({ type: "cut" });
+  return { ok: true, body: response.body };
+}
+
 async function readAdaptation(
   pending: Promise<Response>,
   signal: AbortSignal,
   onEvent: (event: AdaptationLiveEvent) => void,
 ): Promise<AdaptationsOutcome> {
-  let response: Response;
-  try {
-    response = await pending;
-  } catch {
-    return signal.aborted ? { type: "aborted" } : { type: "network" };
-  }
-
-  if (response.status === 400) {
-    const error = adaptationsValidationErrorSchema.safeParse(await readJson(response));
-    if (error.success) return { type: "validation", error: error.data };
-  }
-  if (response.status === 503) {
-    const error = aiUnavailableErrorSchema.safeParse(await readJson(response));
-    if (error.success) return { type: "unavailable" };
-  }
-  if (response.status === 429) {
-    const limit = usageLimitErrorSchema.safeParse(await readJson(response));
-    if (limit.success) return { type: "usage_limit", resetAt: limit.data.resetAt };
-  }
-  if (response.status !== 200 || response.body === null) return { type: "cut" };
+  const opened = await openStream(pending, signal, adaptationsValidationErrorSchema);
+  if (!opened.ok) return opened.outcome;
+  const body = opened.body;
 
   /** A `card` or `not_applied` event, which `done` then settles. */
   let result: AdaptationsOutcome = { type: "text_only" };
   try {
-    for await (const frame of readSseFrames(response.body)) {
+    for await (const frame of readSseFrames(body)) {
       if (signal.aborted) break;
       const parsed = adaptationsEventSchema.safeParse({
         event: frame.event,
@@ -227,30 +256,12 @@ async function readProposals(
   pending: Promise<Response>,
   signal: AbortSignal,
 ): Promise<ProposalsOutcome> {
-  let response: Response;
-  try {
-    response = await pending;
-  } catch {
-    return signal.aborted ? { type: "aborted" } : { type: "network" };
-  }
-
-  if (response.status === 400) {
-    const error = validationErrorSchema.safeParse(await readJson(response));
-    if (error.success) return { type: "validation", error: error.data };
-  }
-  if (response.status === 503) {
-    const error = aiUnavailableErrorSchema.safeParse(await readJson(response));
-    if (error.success) return { type: "unavailable" };
-  }
-  if (response.status === 429) {
-    // Our own limit: the caller waits until resetAt. Never retried here.
-    const limit = usageLimitErrorSchema.safeParse(await readJson(response));
-    if (limit.success) return { type: "usage_limit", resetAt: limit.data.resetAt };
-  }
-  if (response.status !== 200 || response.body === null) return { type: "cut" };
+  const opened = await openStream(pending, signal, validationErrorSchema);
+  if (!opened.ok) return opened.outcome;
+  const body = opened.body;
 
   try {
-    for await (const frame of readSseFrames(response.body)) {
+    for await (const frame of readSseFrames(body)) {
       const event = proposalsEventSchema.safeParse({
         event: frame.event,
         data: parseJson(frame.data),
