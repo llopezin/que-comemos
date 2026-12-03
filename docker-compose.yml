@@ -1,4 +1,5 @@
 # Local telemetry backend: Grafana on :3000, OTLP gRPC on :4317 and OTLP HTTP on :4318.
+# The mounts provision the app's dashboard (grafana/) into Grafana.
 services:
   lgtm:
     image: grafana/otel-lgtm:0.41.2
@@ -6,3 +7,6 @@ services:
       - "3000:3000"
       - "4317:4317"
       - "4318:4318"
+    volumes:
+      - ./grafana/provisioning/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/quecomemos.yaml:ro
+      - ./grafana/dashboards:/otel-lgtm/grafana/conf/provisioning/dashboards/quecomemos:ro

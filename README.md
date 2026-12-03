@@ -122,6 +122,8 @@ En **Explore**, elige **Prometheus**. Prometheus cambia los puntos de los nombre
 - `quecomemos.recipe.allergen_rejections`, `quecomemos.adaptation.allergen_rejections` y `quecomemos.adaptation.not_applied`: fichas descartadas y adaptaciones rechazadas;
 - `quecomemos.recipe.unrecognised_ingredients`: ingredientes que el diccionario de alérgenos no reconoce.
 
+`pnpm dev` también instala un panel con estas métricas: en Grafana, ve a **Dashboards** y abre **¿Qué comemos? Claude** (está en `grafana/dashboards/quecomemos.json`). Si el contenedor ya estaba en marcha, `pnpm dev` lo recrea para montar el panel, y se pierde la telemetría que tenía.
+
 ### Otros detalles
 
 El navegador envía sus spans a `/otel/v1/traces` en su propio origen, y el servidor los reenvía al colector. Los spans tardan unos segundos en aparecer.
