@@ -172,6 +172,8 @@ export function App({ api }: AppProps) {
           onEditList={() => {
             listField.current?.focus();
           }}
+          api={api}
+          allergies={allergies}
         />
       </main>
     </div>

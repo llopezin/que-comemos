@@ -1,0 +1,39 @@
+// The Adaptation Chat thread as the browser keeps it, and the window it sends
+// with each turn (ADR 0004).
+import {
+  ASSISTANT_TEXT_MAX,
+  CHAT_WINDOW_MAX_ENTRIES,
+  type ChatWindow,
+  type ChatWindowEntry,
+  type NotAppliedReason,
+} from "../shared/chat-window";
+
+/** How far a reply got. Stopped and cut replies are incomplete. */
+export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut";
+
+export type ChatMessage =
+  | { role: "person"; text: string }
+  | { role: "assistant"; text: string; status: ReplyStatus; notApplied?: NotAppliedReason }
+  /** A message from the app itself, e.g. a failure. Never sent to Claude. */
+  | { role: "app"; text: string };
+
+/**
+ * The window for the next turn, from the thread before the message being
+ * sent: the last 6 person and complete assistant entries. Incomplete replies
+ * and app messages are left out; assistant text is trimmed to its cap.
+ */
+export function buildChatWindow(thread: readonly ChatMessage[]): ChatWindow {
+  const entries: ChatWindowEntry[] = [];
+  for (const message of thread) {
+    if (message.role === "person") entries.push({ role: "person", text: message.text });
+    if (message.role === "assistant" && message.status === "complete") {
+      const text = Array.from(message.text).slice(0, ASSISTANT_TEXT_MAX).join("");
+      entries.push(
+        message.notApplied === undefined
+          ? { role: "assistant", text }
+          : { role: "assistant", text, notApplied: message.notApplied },
+      );
+    }
+  }
+  return entries.slice(-CHAT_WINDOW_MAX_ENTRIES);
+}

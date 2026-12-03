@@ -408,8 +408,107 @@ h2 {
   cursor: pointer;
 }
 
+/* The opened Recipe Card and its Adaptation Chat, side by side. */
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.chat {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e3d8c8;
+  border-radius: 8px;
+}
+
+.chat-thread {
+  display: grid;
+  gap: 8px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.chat-bubble {
+  padding: 8px 10px;
+  border-radius: 8px;
+  /* Plain text: the line breaks Claude sends are kept, nothing is rendered. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-person {
+  justify-self: end;
+  max-width: 85%;
+  background: #3d3229;
+  color: #fff;
+}
+
+.chat-assistant {
+  justify-self: start;
+  max-width: 95%;
+  background: #f3ede4;
+}
+
+.chat-text {
+  margin: 0;
+}
+
+.chat-caret {
+  margin-left: 1px;
+  animation: chat-caret-blink 1s steps(1) infinite;
+}
+
+@keyframes chat-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.chat-incomplete {
+  background: #fff;
+  border: 1px dashed #b3a38f;
+}
+
+.chat-incomplete-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #6b5d4f;
+  white-space: normal;
+}
+
+.chat-app {
+  font-size: 13px;
+  color: #6b5d4f;
+}
+
+.chat-form {
+  display: grid;
+  gap: 6px;
+}
+
+.chat-form textarea {
+  font: inherit;
+  width: 100%;
+  resize: vertical;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-caret {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
   .recipe-card-columns {
+    grid-template-columns: 1fr;
+  }
+
+  /* The chat goes under the card. */
+  .workbench {
     grid-template-columns: 1fr;
   }
 

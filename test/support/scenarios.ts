@@ -2,9 +2,10 @@
 // and profiles. The use-case, route and UI tests share them. Each ticket adds
 // its own scenario below the success one.
 import type { AllergyProfile } from "../../src/shared/allergens";
-import type { ModelOutput, ModelRecipeCard } from "../../src/shared/recipes";
+import type { ModelOutput, ModelRecipeCard, ShownRecipeCard } from "../../src/shared/recipes";
+import type { ChatWindow } from "../../src/shared/chat-window";
 import type { AiClientErrorKind } from "../../src/server/ai-client";
-import { done, fail, hangUntilAbort, output, type Script } from "./fake-ai-client";
+import { done, fail, hangUntilAbort, output, text, type Script } from "./fake-ai-client";
 
 // --- Fixture profiles ------------------------------------------------------
 
@@ -246,3 +247,35 @@ export const injection = {
     ],
   ],
 } satisfies ProposalsScenario;
+
+// --- Adaptation Chat scenarios (Spec: Adaptation Chat) -----------------------
+
+/** The Tortilla card as the proposals success shows it: with its Allergen Check union. */
+export const shownTortilla = {
+  ...cards.tortilla,
+  allergens: ["eggs"],
+} satisfies ShownRecipeCard;
+
+export interface ChatScenario {
+  card: ShownRecipeCard;
+  allergies: AllergyProfile;
+  window: ChatWindow;
+  message: string;
+  /** One fake AI Client script per expected call. */
+  scripts: readonly Script[];
+}
+
+/** Row 9, text only: a question answered in text; the card doesn't change. */
+export const chatTextOnly = {
+  card: shownTortilla,
+  allergies: profiles.peanuts,
+  window: [],
+  message: "¿Puedo congelarla?",
+  scripts: [[text("Sí, "), text("puedes congelarla "), text("ya cuajada."), done()]],
+} satisfies ChatScenario;
+
+/** Row 2, latency (chat side): some text, then nothing until the caller aborts. */
+export const chatHangsAfterText = {
+  ...chatTextOnly,
+  scripts: [[text("Sí, "), hangUntilAbort()]],
+} satisfies ChatScenario;
