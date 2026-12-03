@@ -30,6 +30,7 @@ describe("loadConfig", () => {
       anthropicApiKey: "sk-test",
       otlpEndpoint: "http://localhost:4318",
       captureContent: false,
+      ai: loadConfig({}).ai,
     });
   });
 
