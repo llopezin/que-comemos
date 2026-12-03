@@ -199,7 +199,8 @@ describe("eval traces", () => {
     ];
     for (const span of h.spans()) {
       const values = JSON.stringify(Object.values(span.attributes));
-      for (const text of content) expect(values, `${span.name} carries «${text}»`).not.toContain(text);
+      for (const text of content)
+        expect(values, `${span.name} carries «${text}»`).not.toContain(text);
       for (const event of span.events) {
         const eventValues = JSON.stringify(event.attributes ?? {});
         for (const text of content) expect(eventValues).not.toContain(text);
