@@ -1,5 +1,5 @@
-import { useId } from "react";
 import type { ShoppingListItem } from "./shopping-list";
+import { SidePanel } from "./SidePanel";
 import type { ShoppingListState } from "./useShoppingList";
 
 export interface ShoppingListPanelProps {
@@ -11,10 +11,14 @@ export interface ShoppingListPanelProps {
 
 /** The shopping list: a side panel on desktop, a drawer on mobile. */
 export function ShoppingListPanel({ id, open, list, onClose }: ShoppingListPanelProps) {
-  const headingId = useId();
   return (
-    <section id={id} aria-labelledby={headingId} className="side-panel drawer-open" hidden={!open}>
-      <h2 id={headingId}>Lista de la compra</h2>
+    <SidePanel
+      id={id}
+      title="Lista de la compra"
+      open={open}
+      note="Tu lista solo se guarda en este navegador."
+      onClose={onClose}
+    >
       {list.items.length === 0 ? (
         <p className="side-panel-empty">Tu lista está vacía</p>
       ) : (
@@ -50,11 +54,7 @@ export function ShoppingListPanel({ id, open, list, onClose }: ShoppingListPanel
           </button>
         </>
       )}
-      <p className="allergy-note">Tu lista solo se guarda en este navegador.</p>
-      <button type="button" className="drawer-close" onClick={onClose}>
-        Cerrar
-      </button>
-    </section>
+    </SidePanel>
   );
 }
 

@@ -191,6 +191,7 @@ export function App({ api }: AppProps) {
             onYes={() => {
               closeAllergyPrompt();
               focusProfileOnOpen.current = true;
+              setOpenPanel(undefined);
               setProfileDrawerOpen(true);
             }}
             onDismiss={skipAllergyPrompt}
