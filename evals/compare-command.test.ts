@@ -243,4 +243,46 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Coste por turno de adaptación")).toEqual(["0.0050 USD", "—"]);
     expect(stdout).not.toContain("NaN");
   });
+
+  describe("errors", () => {
+    it.each([[[]], [["a.json"]]])("needs at least two reports: %j", async (argv) => {
+      await writeReport("a.json", reportA());
+
+      const { exitCode, stdout } = await compare(argv);
+
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain("Uso: pnpm eval:compare <informeA> <informeB> [...]");
+      expect(stdout).not.toContain("| Variante");
+    });
+
+    it("names a report that doesn't exist", async () => {
+      const a = await writeReport("a.json", reportA());
+
+      const { exitCode, stdout } = await compare([a, "evals/reports/no-existe.json"]);
+
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain("No se puede leer el informe «evals/reports/no-existe.json»");
+      expect(stdout).not.toContain("| Variante");
+    });
+
+    it("names a report that isn't JSON", async () => {
+      const a = await writeReport("a.json", reportA());
+      await writeFile(path.join(rootDir, "roto.json"), "{ no es json");
+
+      const { exitCode, stdout } = await compare([a, "roto.json"]);
+
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain("El informe «roto.json» no es JSON válido");
+    });
+
+    it("names a JSON file that isn't an Eval Run report", async () => {
+      const a = await writeReport("a.json", reportA());
+      const other = await writeReport("baseline.json", { runId: "x", cases: "nada" });
+
+      const { exitCode, stdout } = await compare([a, other]);
+
+      expect(exitCode).toBe(2);
+      expect(stdout).toContain("El informe «baseline.json» no es un informe de Eval Run");
+    });
+  });
 });

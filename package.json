@@ -19,6 +19,7 @@
     "typecheck": "tsc -b",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "eval": "tsx evals/main.ts",
+    "eval:compare": "tsx evals/compare-main.ts",
     "trace:check": "pnpm build && node scripts/trace-check.ts"
   },
   "dependencies": {
