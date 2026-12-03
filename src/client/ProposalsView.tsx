@@ -3,14 +3,26 @@ import type { ProposalsOutcome } from "./api";
 import { MiniCard } from "./MiniCard";
 import type { ProposalsState } from "./useProposals";
 
+export interface ProposalsViewProps {
+  state: ProposalsState;
+  /** Detener. */
+  onStop: () => void;
+}
+
 /** The main area's proposals: what the last request ended in. */
-export function ProposalsView({ state }: { state: ProposalsState }) {
+export function ProposalsView({ state, onStop }: ProposalsViewProps) {
   switch (state.status) {
     case "idle":
       return null;
     case "loading":
-      // Skeleton mini-cards, the elapsed counter and Detener land here.
-      return <p aria-busy="true">Buscando recetas…</p>;
+      return (
+        <section aria-busy="true" aria-label="Buscando recetas">
+          <p>Buscando recetas…</p>
+          <button type="button" onClick={onStop}>
+            Detener
+          </button>
+        </section>
+      );
     case "settled":
       return <Outcome outcome={state.outcome} />;
   }

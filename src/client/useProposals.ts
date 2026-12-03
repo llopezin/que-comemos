@@ -8,6 +8,8 @@ export interface Proposals {
   state: ProposalsState;
   /** Sends a proposals request, replacing any previous outcome. */
   propose(input: ProposalsInput): void;
+  /** Detener: aborts the request in flight and returns to idle, with no banner. */
+  stop(): void;
 }
 
 /** One proposals request at a time, and what it ended in. */
@@ -28,5 +30,11 @@ export function useProposals(api: Api): Proposals {
     [api],
   );
 
-  return { state, propose };
+  const stop = useCallback(() => {
+    current.current?.abort();
+    current.current = undefined;
+    setState({ status: "idle" });
+  }, []);
+
+  return { state, propose, stop };
 }

@@ -69,7 +69,7 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
-        <ProposalsView state={proposals.state} />
+        <ProposalsView state={proposals.state} onStop={proposals.stop} />
       </main>
     </div>
   );
