@@ -1,4 +1,4 @@
-import { Fragment, useId, type SyntheticEvent } from "react";
+import { Fragment, useContext, useId, type SyntheticEvent } from "react";
 import { checkAllergens } from "../shared/allergen-check";
 import { ALLERGEN_LABELS, type AllergenId, type AllergyProfile } from "../shared/allergens";
 import { PERSON_MESSAGE_MAX } from "../shared/chat-window";
@@ -6,6 +6,7 @@ import { codePointLength } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 import type { Api } from "./api";
 import { RecipeCard } from "./RecipeCard";
+import { UsageLimitContext } from "./usage-limit";
 import { useAdaptationChat, type AdaptationChat, type KeyedChatMessage } from "./useAdaptationChat";
 
 export interface RecipeWorkbenchProps {
@@ -212,9 +213,11 @@ function Bubble({ message, onRetry }: { message: KeyedChatMessage; onRetry?: () 
   }
 }
 
+/** Disabled, as Enviar is, while our usage limit is hit. */
 function Retry({ onRetry }: { onRetry: () => void }) {
+  const { limited } = useContext(UsageLimitContext);
   return (
-    <button type="button" onClick={onRetry}>
+    <button type="button" onClick={onRetry} disabled={limited}>
       Reintentar
     </button>
   );

@@ -343,6 +343,37 @@ describe("our 429 on a chat message, the IP floor", () => {
     expect(messageField().value).toBe(MESSAGE);
     expect(chatFetches).toBe(1);
   });
+  it("disables the latest Reintentar too until resetAt", async () => {
+    const person = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    let chatFetches = 0;
+    await openTortilla(chatAiClientFailure("overloaded").scripts, {
+      person,
+      network: (request, forward) => {
+        if (new URL(request.url).pathname !== ADAPTATIONS_PATH) return forward(request);
+        chatFetches++;
+        if (chatFetches === 1) return forward(request);
+        const resetAt = new Date(T0 + 60_000).toISOString();
+        return Promise.resolve(
+          Response.json({ error: "usage_limit", scope: "ip", resetAt }, { status: 429 }),
+        );
+      },
+    });
+    await sendMessage(person);
+    const app = await findAppMessage(OVERLOADED);
+    const reintentar = () =>
+      within(app).getByRole<HTMLButtonElement>("button", { name: "Reintentar" });
+    expect(reintentar().disabled).toBe(false);
+    await person.clear(messageField());
+
+    await sendMessage(person, "para 6 personas");
+
+    await screen.findByText(LIMIT);
+    expect(reintentar().disabled).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(reintentar().disabled).toBe(false);
+  });
 });
 
 describe("a 400 on the card, the window or the allergies", () => {
