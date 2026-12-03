@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
 import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
 import { AllergyProfileChip } from "./AllergyProfileChip";
@@ -22,6 +22,8 @@ export function App({ api }: AppProps) {
   const proposals = useProposals(api);
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
+  const profileSectionId = useId();
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -37,7 +39,14 @@ export function App({ api }: AppProps) {
     <div className="mesa">
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
-        <AllergyProfileChip profile={allergies} />
+        <AllergyProfileChip
+          profile={allergies}
+          controls={profileSectionId}
+          drawerOpen={profileDrawerOpen}
+          onToggleDrawer={() => {
+            setProfileDrawerOpen((open) => !open);
+          }}
+        />
       </header>
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
@@ -58,9 +67,28 @@ export function App({ api }: AppProps) {
             }
           />
         </section>
-        <section aria-labelledby="allergy-profile-heading">
+        <section
+          id={profileSectionId}
+          aria-labelledby="allergy-profile-heading"
+          className={profileDrawerOpen ? "allergy-drawer drawer-open" : "allergy-drawer"}
+        >
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
           <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
+          <p className="allergy-note">
+            No podemos tener en cuenta otras alergias. Revisa siempre las etiquetas.
+          </p>
+          <p className="allergy-note">
+            Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
+          </p>
+          <button
+            type="button"
+            className="drawer-close"
+            onClick={() => {
+              setProfileDrawerOpen(false);
+            }}
+          >
+            Listo
+          </button>
         </section>
       </aside>
       <main className="mesa-main">

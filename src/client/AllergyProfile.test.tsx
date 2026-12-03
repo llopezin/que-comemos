@@ -76,4 +76,19 @@ describe("the Allergy Profile", () => {
     await user.click(entry("Cacahuetes"));
     expect(chip().textContent).toBe("Sin alergias");
   });
+
+  it("opens and closes the profile drawer from the chip", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    expect(chip().getAttribute("aria-controls")).toBe(profileSection().id);
+    expect(chip().getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(chip());
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+    expect(profileSection().className).toContain("drawer-open");
+
+    await user.click(chip());
+    expect(chip().getAttribute("aria-expanded")).toBe("false");
+    expect(profileSection().className).not.toContain("drawer-open");
+  });
 });
