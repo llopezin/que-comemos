@@ -1,4 +1,5 @@
-import type { TracerProvider } from "@opentelemetry/api";
+import type { MeterProvider, TracerProvider } from "@opentelemetry/api";
+import type { Context } from "hono";
 import type { AiClientFactory } from "./ai-client-factory";
 import type { Config } from "./config";
 
@@ -22,6 +23,10 @@ export interface AppDeps {
   random: Random;
   /** Where app code gets its tracers, never from the global. Tests pass an in-memory one. */
   tracerProvider: TracerProvider;
+  /** Where app code gets its meters, never from the global. Tests pass an in-memory one. */
+  meterProvider: MeterProvider;
+  /** The client's IP address, for the IP floor. main.ts reads the connection; tests pass a constant. */
+  clientIp: (c: Context) => string;
   logger: AppLogger;
   /** Outbound HTTP for the OTLP proxy. Tests pass a fake. */
   fetch: typeof globalThis.fetch;

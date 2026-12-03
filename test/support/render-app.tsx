@@ -12,14 +12,21 @@ import { StrictMode } from "react";
 import { afterEach } from "vitest";
 import { createApi } from "../../src/client/api";
 import { App } from "../../src/client/App";
+import { PROMPT_DONE_KEY } from "../../src/client/allergy-profile-storage";
 import { createApp } from "../../src/server/app";
 import { loadConfig } from "../../src/server/config";
 import type { AppDeps } from "../../src/server/deps";
 import { createLogger } from "../../src/server/logger";
 import { createFakeAiClient } from "./fake-ai-client";
+import { createTestMetrics } from "./metrics";
+import { TEST_CLIENT_IP } from "./server-deps";
 
 // Vitest runs without globals, so Testing Library can't register this itself.
 afterEach(cleanup);
+// Person data lives in localStorage (ADR 0003); each test starts a new browser.
+afterEach(() => {
+  localStorage.clear();
+});
 
 /** A request that reached the in-process app. */
 export interface ReachedRequest {
@@ -38,6 +45,12 @@ export interface RenderAppOptions {
    * simulate a network error, or answer without calling `forward`.
    */
   network?: (request: Request, forward: Forward) => Promise<Response>;
+  /**
+   * Leave the browser's storage as it is, so a Person who never answered
+   * «¿Tienes alguna alergia?» meets it. Otherwise it counts as answered, and
+   * Proponer sends at once.
+   */
+  firstUse?: boolean;
 }
 
 export interface RenderedApp extends RenderResult {
@@ -55,6 +68,8 @@ export function testDeps(overrides: Partial<AppDeps> = {}): AppDeps {
     tracerProvider: new TracerProvider({
       spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
     }),
+    meterProvider: createTestMetrics().meterProvider,
+    clientIp: () => TEST_CLIENT_IP,
     logger: createLogger({ destination: { write: () => {} } }),
     fetch: () => Promise.reject(new Error("unexpected outbound fetch from the app")),
     aiClientFactory: () => createFakeAiClient([]),
@@ -77,6 +92,8 @@ export function renderApp(options: RenderAppOptions = {}): RenderedApp {
     const request = new Request(new URL(url, ORIGIN), init);
     return options.network ? options.network(request, forward) : forward(request);
   };
+
+  if (options.firstUse !== true) localStorage.setItem(PROMPT_DONE_KEY, "true");
 
   const result = render(
     <StrictMode>

@@ -1,4 +1,5 @@
 import { DEFAULT_PORT } from "../shared/server";
+import { loadAiConfig, type AiConfig } from "./ai/config";
 
 export type Environment = "development" | "production" | "test";
 
@@ -17,7 +18,14 @@ export interface Config {
    * Allergy Profile (ADR 0003).
    */
   captureContent: boolean;
+  /** Models, token limits and effort for the AI Client. */
+  ai: AiConfig;
+  /** The IP floor on the endpoints that call Claude: requests per window, per IP. */
+  ipFloor: { limit: number; windowMs: number };
 }
+
+/** 30 requests per 10 minutes. */
+export const DEFAULT_IP_FLOOR = { limit: 30, windowMs: 10 * 60 * 1000 } as const;
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -31,6 +39,8 @@ export function loadConfig(env: Env): Config {
     captureContent:
       environment !== "production" &&
       optional(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT)?.toLowerCase() === "true",
+    ai: loadAiConfig(env),
+    ipFloor: { ...DEFAULT_IP_FLOOR },
   };
 }
 

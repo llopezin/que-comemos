@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
+import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
+import { AllergyProfileChip } from "./AllergyProfileChip";
+import { AllergyPrompt } from "./AllergyPrompt";
+import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
+import { IngredientListForm } from "./IngredientListForm";
+import { ProposalsView } from "./ProposalsView";
+import { useAllergyProfile } from "./useAllergyProfile";
+import { useProposals, type ProposalsState } from "./useProposals";
 
 export interface AppProps {
   api: Api;
@@ -8,20 +17,128 @@ export interface AppProps {
 /** The "Mesa de trabajo": header, sidebar (Ingredient List, Allergy Profile) and main area. */
 export function App({ api }: AppProps) {
   const serverHealth = useServerHealth(api);
+  const [ingredients, setIngredients] = useState("");
+  const [emptyListTried, setEmptyListTried] = useState(false);
+  /** The list as last sent: the server's answer about it is shown only until it changes. */
+  const [sentIngredients, setSentIngredients] = useState<string>();
+  const proposals = useProposals(api);
+  const listField = useRef<HTMLTextAreaElement>(null);
+  const limited = useUntil(usageLimitResetAt(proposals.state));
+  const allergyProfile = useAllergyProfile();
+  const allergies = allergyProfile.profile;
+  const profileSectionId = useId();
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [allergyPromptShown, setAllergyPromptShown] = useState(() => !isPromptDone());
+  /** Proponer was pressed before «¿Tienes alguna alergia?» was answered: sent once it is. */
+  const [proposalHeld, setProposalHeld] = useState(false);
+  const profileSection = useRef<HTMLElement>(null);
+  /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
+  const focusProfileOnOpen = useRef(false);
+
+  useEffect(() => {
+    if (!profileDrawerOpen || !focusProfileOnOpen.current) return;
+    focusProfileOnOpen.current = false;
+    profileSection.current?.querySelector("input")?.focus();
+  }, [profileDrawerOpen]);
+
+  function closeAllergyPrompt() {
+    markPromptDone();
+    setAllergyPromptShown(false);
+  }
+
+  /** Proponer. The first proposal waits for «¿Tienes alguna alergia?» to be answered or skipped. */
+  const heldOnProfile = proposalHeld && !allergyPromptShown;
+
+  function propose() {
+    if (isBlank(ingredients)) {
+      setEmptyListTried(true);
+      return;
+    }
+    setEmptyListTried(false);
+    if (allergyPromptShown) {
+      setProposalHeld(true);
+      return;
+    }
+    send();
+  }
+
+  /** Sends the list and profile as they are now. */
+  function send() {
+    setProposalHeld(false);
+    if (isBlank(ingredients)) return;
+    setSentIngredients(ingredients);
+    proposals.propose({ ingredients, allergies });
+  }
+
+  /** «No tengo» or «Ahora no»: a held proposal goes out with the profile as it is. */
+  function skipAllergyPrompt() {
+    closeAllergyPrompt();
+    if (proposalHeld) send();
+  }
+
+  /** Closing the profile after «Sí» saves it: a held proposal goes out with it. */
+  function closeProfileDrawer() {
+    setProfileDrawerOpen(false);
+    if (heldOnProfile) send();
+  }
 
   return (
     <div className="mesa">
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
-        {/* The Allergy Profile chip lands here. */}
-        <div className="mesa-profile-chip" />
+        <AllergyProfileChip
+          profile={allergies}
+          controls={profileSectionId}
+          drawerOpen={profileDrawerOpen}
+          onToggleDrawer={() => {
+            if (profileDrawerOpen) closeProfileDrawer();
+            else setProfileDrawerOpen(true);
+          }}
+        />
       </header>
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
           <h2 id="ingredient-list-heading">Lo que tienes</h2>
+          <IngredientListForm
+            value={ingredients}
+            onChange={(value) => {
+              setIngredients(value);
+              setEmptyListTried(false);
+            }}
+            onSubmit={propose}
+            fieldRef={listField}
+            submitDisabled={limited}
+            message={
+              emptyListTried
+                ? EMPTY_LIST
+                : ingredients === sentIngredients
+                  ? tooLongMessage(proposals.state, ingredients)
+                  : undefined
+            }
+          />
         </section>
-        <section aria-labelledby="allergy-profile-heading">
+        <section
+          ref={profileSection}
+          id={profileSectionId}
+          aria-labelledby="allergy-profile-heading"
+          className={profileDrawerOpen ? "allergy-drawer drawer-open" : "allergy-drawer"}
+        >
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
+          <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
+          <p className="allergy-note">
+            No podemos tener en cuenta otras alergias. Revisa siempre las etiquetas.
+          </p>
+          <p className="allergy-note">
+            Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
+          </p>
+          {/* While the first proposal waits on the profile, this is its save: shown at every width. */}
+          <button
+            type="button"
+            className={heldOnProfile ? "drawer-close drawer-close-held" : "drawer-close"}
+            onClick={closeProfileDrawer}
+          >
+            {heldOnProfile ? "Listo, proponer" : "Listo"}
+          </button>
         </section>
       </aside>
       <main className="mesa-main">
@@ -30,9 +147,74 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
+        {limited && (
+          <p role="alert" className="banner banner-amber">
+            Demasiadas peticiones seguidas; espera unos minutos.
+          </p>
+        )}
+        {allergyPromptShown && (
+          <AllergyPrompt
+            held={proposalHeld}
+            onYes={() => {
+              closeAllergyPrompt();
+              focusProfileOnOpen.current = true;
+              setProfileDrawerOpen(true);
+            }}
+            onDismiss={skipAllergyPrompt}
+          />
+        )}
+        <ProposalsView
+          state={proposals.state}
+          onStop={() => {
+            proposals.stop();
+          }}
+          onRetry={propose}
+          onEditList={() => {
+            listField.current?.focus();
+          }}
+        />
       </main>
     </div>
   );
+}
+
+const EMPTY_LIST = "Escribe al menos un ingrediente.";
+
+/** The server's too-long answer about the list that was sent. */
+function tooLongMessage(state: ProposalsState, ingredients: string): string | undefined {
+  if (state.status !== "settled" || state.outcome.type !== "validation") return undefined;
+  const { error } = state.outcome;
+  if (error.field !== "ingredients" || error.reason !== "too_long") return undefined;
+  const length = codePointLength(ingredients);
+  return `La lista es demasiado larga (${String(length)}/${String(INGREDIENT_LIST_MAX)} caracteres). Recórtala un poco.`;
+}
+
+/** When our usage limit lets the Person propose again, if the last request hit it. */
+function usageLimitResetAt(state: ProposalsState): string | undefined {
+  return state.status === "settled" && state.outcome.type === "usage_limit"
+    ? state.outcome.resetAt
+    : undefined;
+}
+
+/** Whether the clock is still before `until` (an ISO time). Re-renders when it passes. */
+function useUntil(until: string | undefined): boolean {
+  /** The last `until` the clock has passed. */
+  const [passed, setPassed] = useState<string>();
+
+  useEffect(() => {
+    if (until === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setPassed(until);
+      },
+      Math.max(0, Date.parse(until) - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [until]);
+
+  return until !== undefined && passed !== until;
 }
 
 /**
