@@ -2,7 +2,8 @@
 // output and decides what is shown. Evals call it in-process, so it returns
 // the raw output of every AI call alongside the outcome.
 import type { Meter } from "@opentelemetry/api";
-import { ALLERGEN_IDS, type AllergyProfile } from "../../shared/allergens";
+import { checkAllergens } from "../../shared/allergen-check";
+import { ALLERGEN_IDS, type AllergenId, type AllergyProfile } from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
 import type { ProposalsErrorKind } from "../../shared/proposals";
 import {
@@ -49,26 +50,76 @@ export async function proposeRecipes(
   signal: AbortSignal,
 ): Promise<Proposal> {
   const calls = createCallLog(deps.aiClient, signal);
-
-  const first = await calls.call({
+  const counters = createCounters(deps.meter);
+  const base: ProposeRecipesInput = {
     ingredientList: request.ingredientList,
     allergyProfile: request.allergyProfile,
-  });
+  };
 
-  const parsed = modelOutputSchema.safeParse(first.output);
-  if (!parsed.success) return calls.finish({ type: "error", kind: "invalid_output" });
+  const first = await proposeChecked(base);
+  if (first === "invalid") return calls.finish({ type: "error", kind: "invalid_output" });
+  if (first.cards.length > 0) return calls.finish(shown(first));
 
-  const shown = parsed.data.cards.map(toShownCard);
-  return calls.finish({ type: "result", cards: shown, discarded: 0 });
+  // Every card was discarded: one regeneration that avoids what clashed.
+  const second = await proposeChecked({ ...base, avoidAllergens: first.conflicts });
+  if (second === "invalid") return calls.finish({ type: "error", kind: "invalid_output" });
+  if (second.cards.length > 0) return calls.finish(shown(second));
+  return calls.finish({ type: "no_safe_recipes" });
+
+  /** One AI call, validated, then each card run through the Allergen Check. */
+  async function proposeChecked(input: ProposeRecipesInput): Promise<CheckedSet | "invalid"> {
+    const { output } = await calls.call(input);
+    const parsed = modelOutputSchema.safeParse(output);
+    if (!parsed.success) return "invalid";
+    const checked = checkSet(parsed.data.cards, request.allergyProfile);
+    counters.allergenRejections.add(checked.discarded);
+    counters.unrecognisedIngredients.add(checked.unrecognised);
+    return checked;
+  }
 }
 
-/**
- * The card as shown: the model card plus its `allergens` union. For now the
- * union is the model's per-line declaration; the Allergen Check replaces this.
- */
-function toShownCard(card: ModelRecipeCard): ShownRecipeCard {
-  const declared = new Set(card.ingredients.flatMap((line) => line.allergens));
-  return { ...card, allergens: ALLERGEN_IDS.filter((id) => declared.has(id)) };
+function shown(set: CheckedSet): ProposalOutcome {
+  return { type: "result", cards: set.cards, discarded: set.discarded };
+}
+
+/** One call's cards after the Allergen Check. */
+interface CheckedSet {
+  /** The safe cards, as shown: each with its full `allergens` union. */
+  cards: ShownRecipeCard[];
+  discarded: number;
+  /** The union of every discarded card's conflicts, in `ALLERGEN_IDS` order. */
+  conflicts: AllergenId[];
+  unrecognised: number;
+}
+
+function checkSet(cards: readonly ModelRecipeCard[], profile: AllergyProfile): CheckedSet {
+  const safe: ShownRecipeCard[] = [];
+  const conflicts = new Set<AllergenId>();
+  let unrecognised = 0;
+  for (const card of cards) {
+    const check = checkAllergens(card, profile);
+    unrecognised += check.unrecognised;
+    if (check.conflicts.length === 0) safe.push({ ...card, allergens: check.allergens });
+    for (const id of check.conflicts) conflicts.add(id);
+  }
+  return {
+    cards: safe,
+    discarded: cards.length - safe.length,
+    conflicts: ALLERGEN_IDS.filter((id) => conflicts.has(id)),
+    unrecognised,
+  };
+}
+
+/** No attributes on either: nothing derived from the Allergy Profile or the list (ADR 0003). */
+function createCounters(meter: Meter) {
+  return {
+    allergenRejections: meter.createCounter("quecomemos.recipe.allergen_rejections", {
+      description: "Proposed Recipe Cards the Allergen Check discarded",
+    }),
+    unrecognisedIngredients: meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {
+      description: "Ingredient lines the allergen dictionary did not recognise",
+    }),
+  };
 }
 
 interface CallResult {
