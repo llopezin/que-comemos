@@ -57,6 +57,11 @@ export interface Usage {
 export type AiClientEvent =
   /** A streamed text delta. */
   | { type: "text"; delta: string }
+  /**
+   * The `update_recipe` tool call has started, before any of its JSON. Only
+   * `adaptRecipe` emits it, at most once, after the text and before `output`.
+   */
+  | { type: "output_started" }
   /** The structured output or `update_recipe` input, unvalidated. */
   | { type: "output"; value: unknown }
   /** The last event of a successful call. */
