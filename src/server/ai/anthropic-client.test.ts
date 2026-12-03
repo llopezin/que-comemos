@@ -551,16 +551,22 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       expect(requests).toHaveLength(2);
     });
 
-    it("gives up at once with rate_limited when retry-after is above the cap", async () => {
-      const limited = () => errorResponse(429, "rate_limit_error", { "retry-after": "11" });
-      const { client, requests, collectMetrics } = setUp([limited, ok]);
+    it.each([
+      [429, "rate_limit_error"],
+      [529, "overloaded_error"],
+    ])(
+      "gives up at once with rate_limited when a %i's retry-after is above the cap",
+      async (status, type) => {
+        const limited = () => errorResponse(status, type, { "retry-after": "11" });
+        const { client, requests, collectMetrics } = setUp([limited, ok]);
 
-      const { error } = await start(client.proposeRecipes(INPUT, { signal: signal() }));
+        const { error } = await start(client.proposeRecipes(INPUT, { signal: signal() }));
 
-      expect(requests).toHaveLength(1);
-      expect(error).toMatchObject({ kind: "rate_limited", attempts: 1 });
-      expect(points(await collectMetrics(), "quecomemos.gen_ai.retries")).toEqual([]);
-    });
+        expect(requests).toHaveLength(1);
+        expect(error).toMatchObject({ kind: "rate_limited", attempts: 1 });
+        expect(points(await collectMetrics(), "quecomemos.gen_ai.retries")).toEqual([]);
+      },
+    );
 
     it.each([
       [400, "invalid_request_error"],
@@ -763,6 +769,8 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       expect(chat?.attributes["quecomemos.cancel.reason"]).toBe("client_disconnect");
       const metrics = await collectMetrics();
       expect(points(metrics, "gen_ai.client.inference.duration")).toEqual([]);
+      // The retry never ran.
+      expect(points(metrics, "quecomemos.gen_ai.retries")).toEqual([]);
       const [cancellation] = points(metrics, "quecomemos.gen_ai.cancellations");
       expect(cancellation?.attributes).toEqual({
         ...SHARED_ATTRIBUTES,

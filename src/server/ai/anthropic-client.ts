@@ -199,13 +199,13 @@ async function* proposeRecipes(
             ? error
             : new AttemptFailure("stream_interrupted", ZERO_USAGE, undefined);
         usage = addUsage(usage, failure.usage);
-        const next = nextDelay(adapter, failure, attempts);
-        if (next === undefined) throw new AiClientError(failure.kind, { attempts, usage });
-        adapter.instruments.recordRetry(shared);
-        delayMs = next;
+        const next = nextStep(adapter, failure, attempts);
+        if (next.type === "give_up") throw new AiClientError(next.kind, { attempts, usage });
+        delayMs = next.delayMs;
         if (!(await sleep(delayMs, signal))) {
           throw new AiClientError("aborted", { attempts, usage });
         }
+        adapter.instruments.recordRetry(shared);
       }
     }
   } catch (error) {
@@ -235,21 +235,23 @@ async function* proposeRecipes(
   yield { type: "done", stopReason: result.stopReason, usage };
 }
 
-/** The wait before the next attempt in ms, or `undefined` to give up. */
-function nextDelay(
-  adapter: Adapter,
-  failure: AttemptFailure,
-  attempts: number,
-): number | undefined {
+type NextStep = { type: "retry"; delayMs: number } | { type: "give_up"; kind: AiClientErrorKind };
+
+/** After a failed attempt: retry after a wait in ms, or give up with a kind. */
+function nextStep(adapter: Adapter, failure: AttemptFailure, attempts: number): NextStep {
   const retry: RetryConfig = adapter.config.ai.retry;
-  if (!RETRYABLE.has(failure.kind) || attempts >= retry.maxAttempts) return undefined;
+  if (!RETRYABLE.has(failure.kind) || attempts >= retry.maxAttempts) {
+    return { type: "give_up", kind: failure.kind };
+  }
   if (failure.retryAfterMs !== undefined) {
     // Honoured up to the cap. Above it, waiting would outlast the Person's patience.
-    return failure.retryAfterMs > retry.retryAfterCapMs ? undefined : failure.retryAfterMs;
+    return failure.retryAfterMs > retry.retryAfterCapMs
+      ? { type: "give_up", kind: "rate_limited" }
+      : { type: "retry", delayMs: failure.retryAfterMs };
   }
   // Capped exponential backoff, keeping 50–100 % of it as jitter.
   const backoff = Math.min(retry.backoffMaxMs, retry.backoffBaseMs * 2 ** (attempts - 1));
-  return Math.round(backoff * (0.5 + adapter.random() * 0.5));
+  return { type: "retry", delayMs: Math.round(backoff * (0.5 + adapter.random() * 0.5)) };
 }
 
 /** Waits `ms`. Resolves `false` at once if the signal aborts first. */
