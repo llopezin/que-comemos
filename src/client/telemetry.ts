@@ -1,6 +1,6 @@
-// Browser telemetry: the browser's spans join the server's trace. Each user
-// action is a `ui.*` span (see ./api), the fetch instrumentation adds a child
-// span and sends `traceparent`, and spans are exported to the same-origin
+// Browser telemetry: the browser's spans join the server's trace. Each action
+// a Person takes is a `ui.*` span (see ./api), the fetch instrumentation adds a
+// child span and sends `traceparent`, and spans are exported to the same-origin
 // `/otel/v1/traces`, which the server forwards to the collector.
 import { context, propagation, trace } from "@opentelemetry/api";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
