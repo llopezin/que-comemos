@@ -448,7 +448,28 @@ describe("the Groq AI Client: proposeRecipes", () => {
       expect(error).toMatchObject({ kind: "timeout", attempts: 1 });
     });
 
-    it("reads the whole-response timeout from config", async () => {
+    it.each([
+      ["no response", hangingResponse],
+      ["headers then a silent body", stallingResponse('{"choices":')],
+    ])(
+      "takes the bound from nonStreamTimeoutMs, not the first-byte timer: %s",
+      async (_case, response) => {
+        const { client } = setUp([response], {}, (config) => ({
+          ...config,
+          ai: { ...config.ai, retry: { ...config.ai.retry, nonStreamTimeoutMs: 5000 } },
+        }));
+
+        const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+        let settled = false;
+        void call.then(() => (settled = true));
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect((await call).error).toMatchObject({ kind: "timeout", attempts: 1 });
+      },
+    );
+
+    it("runs no stall timer on a non-streamed call", async () => {
       const { client } = setUp([hangingResponse]);
       // 30 s of stall timer would not end a non-streamed call: only the 60 s bound does.
       const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
