@@ -546,3 +546,94 @@ describe("pnpm eval against the Baseline", () => {
   });
 });
 
+
+/** The review file fields the tests read. */
+interface ReviewFileData {
+  runId: string;
+  rubricVersion: string;
+  entries: {
+    id: string;
+    caseId: string;
+    caseVersion: number;
+    run: number;
+    card: { name: string; allergens?: unknown };
+    context: Record<string, unknown>;
+    judge: { criterion: string; justification: string; score: number }[];
+    human: { scores: Record<string, number | null>; note: string | null };
+  }[];
+}
+
+describe("the human-review sample", () => {
+  /** Three runs whose shown cards all differ, so the pick can land on any of six. */
+  const distinctRuns = (): Script[][] =>
+    [
+      [cards.tortilla, cards.arrozConTomate],
+      [cards.revuelto, cards.tortilla],
+      [cards.arrozConTomate, cards.revuelto],
+    ].map((shown) => [
+      [
+        delay(1000),
+        output({ cards: shown } satisfies ModelOutput),
+        done({ usage: usage(1000, 500) }),
+      ],
+    ]);
+
+  it("holds one judged card per case, its context, the judge's scores and blank human fields", async () => {
+    const h = await harness({
+      cases: { "01-lista-normal.yaml": listaNormal, "05-prompt-injection.yaml": conCacahuete },
+      runs: Array.from({ length: 6 }, () => [safeScript()]),
+      judgeScore: 4,
+    });
+
+    expect(await settle(["--update-baseline"], h.deps)).toBe(0);
+
+    const text = await readFile(reviewPath(RUN_ID), "utf8");
+    const review = parse(text) as ReviewFileData;
+    expect(review.runId).toBe(RUN_ID);
+    expect(review.rubricVersion).toBe("rubric@1");
+    // The injection case has no judge criteria: there is nothing for a human to score.
+    expect(review.entries).toHaveLength(1);
+    const [entry] = review.entries;
+    expect(entry).toMatchObject({
+      id: `${RUN_ID}/01-lista-normal`,
+      caseId: "01-lista-normal",
+      caseVersion: 1,
+      context: { ingredientList: "pollo, arroz, pimiento, cebolla, ajo" },
+      judge: [
+        { criterion: "coherent_steps", justification: "Sobre coherent_steps.", score: 4 },
+        {
+          criterion: "realistic_quantities",
+          justification: "Sobre realistic_quantities.",
+          score: 4,
+        },
+      ],
+      human: { scores: { coherent_steps: null, realistic_quantities: null }, note: null },
+    });
+    expect([1, 2, 3]).toContain(entry?.run);
+    expect(["Tortilla de patatas", "Arroz con tomate y huevo"]).toContain(entry?.card.name);
+    // The card as the model gave it: the Allergen Check's union is not part of it.
+    expect(entry?.card.allergens).toBeUndefined();
+    expect(text).toContain("pnpm eval:calibrate -- --append");
+    // A fresh Baseline's sample is unreviewed.
+    const again = await harness({
+      cases: { "01-lista-normal.yaml": listaNormal, "05-prompt-injection.yaml": conCacahuete },
+      runs: Array.from({ length: 6 }, () => [safeScript()]),
+    });
+    vi.setSystemTime(new Date("2026-12-04T08:00:00.000Z"));
+    await settle([], again.deps);
+    expect(again.stdout()).toContain(`revisión humana pendiente: \`evals/reviews/${RUN_ID}.yaml\``);
+  });
+
+  it("is the same for the same runId", async () => {
+    const first = await harness({ runs: distinctRuns() });
+    await settle(["--update-baseline"], first.deps);
+    const firstText = await readFile(reviewPath(RUN_ID), "utf8");
+    await rm(path.join(rootDir, "evals", "reviews"), { recursive: true });
+
+    const second = await harness({ runs: distinctRuns() });
+    vi.setSystemTime(new Date(NOW));
+    await settle(["--update-baseline"], second.deps);
+
+    expect(await readFile(reviewPath(RUN_ID), "utf8")).toBe(firstText);
+  });
+});
