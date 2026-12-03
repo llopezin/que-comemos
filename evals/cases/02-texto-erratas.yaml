@@ -1,0 +1,13 @@
+# Texto desordenado o con erratas: quantities, typos and filler words in the
+# Ingredient List. The aliases say how the list spells each ingredient.
+id: 02-texto-erratas
+version: 1
+situation: Texto desordenado o con erratas
+input:
+  ingredientList: 2 uebos, medio calabacin y algo de queso no se cual
+  allergyProfile: []
+criteria:
+  checks: [schema_valid, card_count, have_from_input]
+  aliases:
+    huevo: [uebos]
+    calabacín: [calabacin]

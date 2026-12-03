@@ -393,6 +393,21 @@ describe("pnpm eval", () => {
     expect(await readdir(path.join(h.rootDir, "evals"))).toEqual(["cases"]);
   });
 
+  it("refuses at load a check that belongs to the other route", async () => {
+    const broken = adaptacionVegana.replace(
+      "checks: [schema_valid, adaptation_applied, vegan_exclusions]",
+      "checks: [schema_valid, card_count]",
+    );
+    const h = await harness({ cases: { "04-adaptacion-vegana.yaml": broken } });
+
+    expect(await settle([], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain(
+      "criteria.checks.1: «card_count» solo vale para un caso de recetas",
+    );
+    expect(h.factoryCalls).toEqual([]);
+  });
+
   it("refuses to run without ANTHROPIC_API_KEY, before any AI call", async () => {
     const h = await harness({ env: { ANTHROPIC_API_KEY: "  " } });
 
