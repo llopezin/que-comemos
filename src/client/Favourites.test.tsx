@@ -227,12 +227,13 @@ describe("Favourites", () => {
     await first.person.click(screen.getByRole("button", { name: SAVE }));
     first.unmount();
 
-    const person = userEvent.setup();
-    renderApp();
+    const { person } = await propose();
 
     expect(chip().textContent).toBe("☆ Favoritas (1)");
     await openPanel(person);
     expect(favourites()).toEqual(["Tortilla de patatas · 35 min · 2 raciones"]);
+    await openRecipe(person, "Tortilla de patatas");
+    screen.getByRole("button", { name: SAVED });
   });
 
   it("keeps one panel open at a time", async () => {
