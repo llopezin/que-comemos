@@ -35,14 +35,21 @@ h2 {
 .mesa-header {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 10px 18px;
   background: #fff;
   border-bottom: 1px solid #e3d8c8;
   position: sticky;
   top: 0;
   z-index: 2;
+}
+
+/* The chips sit together on the right. */
+.mesa-header h1 {
+  margin-right: auto;
 }
 
 .mesa-sidebar {
@@ -363,6 +370,88 @@ h2 {
   display: none;
 }
 
+/* Side panels (shopping list): a third column on desktop, so the card and chat stay usable. */
+.mesa.mesa-panel-open {
+  grid-template-columns: 290px 1fr 320px;
+}
+
+.side-panel {
+  grid-row: 2;
+  grid-column: 3;
+  background: #f3ede4;
+  padding: 12px 16px;
+  border-left: 1px solid #e3d8c8;
+}
+
+.side-panel[hidden] {
+  display: none;
+}
+
+.side-panel-empty {
+  font-size: 14px;
+  color: #6b5d4f;
+}
+
+.shopping-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  font-size: 14px;
+}
+
+.shopping-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed #d6c8b4;
+}
+
+.shopping-list label {
+  display: flex;
+  gap: 6px;
+}
+
+.shopping-item-done label {
+  text-decoration: line-through;
+  color: #8a7c6d;
+}
+
+.shopping-remove,
+.shopping-clear,
+.recipe-card-actions button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid #d6c8b4;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.shopping-remove {
+  padding: 0 6px;
+}
+
+.recipe-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+
+.recipe-card-actions button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.recipe-card-added {
+  font-size: 13px;
+  color: #3f6212;
+}
+
 /* «¿Tienes alguna alergia?» */
 .allergy-prompt {
   display: flex;
@@ -575,6 +664,23 @@ h2 {
     overflow-y: auto;
     padding: 12px 16px;
     background: #f3ede4;
+    box-shadow: -4px 0 16px rgb(0 0 0 / 15%);
+  }
+
+  /* A side panel becomes a drawer, like the Allergy Profile. */
+  .mesa.mesa-panel-open {
+    grid-template-columns: 1fr;
+  }
+
+  .side-panel:not([hidden]) {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    width: min(320px, 90vw);
+    overflow-y: auto;
+    border-left: 0;
     box-shadow: -4px 0 16px rgb(0 0 0 / 15%);
   }
 

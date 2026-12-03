@@ -6,10 +6,16 @@ import { AllergyPrompt } from "./AllergyPrompt";
 import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
+import { PanelChip } from "./PanelChip";
 import { ProposalsView } from "./ProposalsView";
+import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
 import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
+import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
+
+/** The side panel open beside the main area, if any: one at a time. */
+type SidePanel = "shopping";
 
 export interface AppProps {
   api: Api;
@@ -36,6 +42,9 @@ export function App({ api }: AppProps) {
   /** Proponer was pressed before «¿Tienes alguna alergia?» was answered: sent once it is. */
   const [proposalHeld, setProposalHeld] = useState(false);
   const profileSection = useRef<HTMLElement>(null);
+  const shoppingList = useShoppingList();
+  const shoppingListId = useId();
+  const [openPanel, setOpenPanel] = useState<SidePanel>();
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
 
@@ -86,8 +95,17 @@ export function App({ api }: AppProps) {
     if (heldOnProfile) send();
   }
 
+  function togglePanel(panel: SidePanel) {
+    if (openPanel === panel) {
+      setOpenPanel(undefined);
+      return;
+    }
+    if (profileDrawerOpen) closeProfileDrawer();
+    setOpenPanel(panel);
+  }
+
   return (
-    <div className="mesa">
+    <div className={openPanel === undefined ? "mesa" : "mesa mesa-panel-open"}>
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
         <AllergyProfileChip
@@ -96,7 +114,18 @@ export function App({ api }: AppProps) {
           drawerOpen={profileDrawerOpen}
           onToggleDrawer={() => {
             if (profileDrawerOpen) closeProfileDrawer();
-            else setProfileDrawerOpen(true);
+            else {
+              setOpenPanel(undefined);
+              setProfileDrawerOpen(true);
+            }
+          }}
+        />
+        <PanelChip
+          label={`🛒 Lista (${String(shoppingList.items.filter((item) => !item.checked).length)})`}
+          controls={shoppingListId}
+          open={openPanel === "shopping"}
+          onToggle={() => {
+            togglePanel("shopping");
           }}
         />
       </header>
@@ -168,20 +197,30 @@ export function App({ api }: AppProps) {
           />
         )}
         <UsageLimitContext value={usageLimit}>
-          <ProposalsView
-            state={proposals.state}
-            onStop={() => {
-              proposals.stop();
-            }}
-            onRetry={propose}
-            onEditList={() => {
-              listField.current?.focus();
-            }}
-            api={api}
-            allergies={allergies}
-          />
+          <AddToShoppingListContext value={shoppingList.add}>
+            <ProposalsView
+              state={proposals.state}
+              onStop={() => {
+                proposals.stop();
+              }}
+              onRetry={propose}
+              onEditList={() => {
+                listField.current?.focus();
+              }}
+              api={api}
+              allergies={allergies}
+            />
+          </AddToShoppingListContext>
         </UsageLimitContext>
       </main>
+      <ShoppingListPanel
+        id={shoppingListId}
+        open={openPanel === "shopping"}
+        list={shoppingList}
+        onClose={() => {
+          setOpenPanel(undefined);
+        }}
+      />
     </div>
   );
 }
