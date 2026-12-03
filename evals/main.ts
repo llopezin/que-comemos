@@ -9,7 +9,9 @@ import { BatchSpanProcessor, TracerProvider as SdkTracerProvider } from "@opente
 import { pino } from "pino";
 import { createAnthropicAiClient } from "../src/server/ai/anthropic-client";
 import { loadConfig } from "../src/server/config";
+import { loadDotEnv } from "../src/server/env";
 import { createLogger } from "../src/server/logger";
+import { EVALS_SCOPE, evalAiClientConfig } from "./common";
 import { run } from "./eval-command";
 import { createAnthropicJudge } from "./judge/judge";
 
@@ -25,13 +27,10 @@ try {
   process.exitCode = await run(process.argv.slice(2), {
     aiClientFor: (models) =>
       createAnthropicAiClient(config.anthropicApiKey ?? "", {
-        config: {
-          ...config,
-          ai: { ...config.ai, recipesModel: models.recipes, adaptationModel: models.chat },
-        },
+        // Content capture is off whatever `.env` says: eval spans carry ids only.
+        config: evalAiClientConfig(config, models),
         clock,
         random: Math.random,
-        // Content capture follows OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT through `config`.
         tracerProvider: telemetry.tracerProvider,
         // A no-op: the evals don't export the app's metrics.
         meterProvider: metrics.getMeterProvider(),
@@ -70,7 +69,7 @@ function startTraces(endpoint: string | undefined): {
   const tracerProvider = new SdkTracerProvider({
     resource: resourceFromAttributes({
       // Not OTEL_SERVICE_NAME: `.env` may name the API, and eval traces must not mix with its traffic.
-      "service.name": "quecomemos-evals",
+      "service.name": EVALS_SCOPE,
     }),
     spanProcessors: [
       new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }) }),
@@ -81,13 +80,4 @@ function startTraces(endpoint: string | undefined): {
     // An unreachable collector must not fail the Eval Run.
     shutdown: () => tracerProvider.shutdown().catch(() => undefined),
   };
-}
-
-/** Loads `.env` into `process.env` if it exists, as the server does. */
-function loadDotEnv(): void {
-  try {
-    process.loadEnvFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
 }

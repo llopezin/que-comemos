@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
 import type { Usage } from "../../src/server/ai-client";
 import type { ModelRecipeCard } from "../../src/shared/recipes";
+import { EVALS_SCOPE } from "../common";
 import {
   JUDGE_OUTPUT_SCHEMA,
   judgeOutputSchema,
@@ -61,8 +62,6 @@ const MAX_TOKENS = 8000;
 const MAX_RETRIES = 2;
 const TIMEOUT_MS = 120_000;
 
-const TRACER_SCOPE = "quecomemos-evals";
-
 export interface AnthropicJudgeDeps {
   tracerProvider: TracerProvider;
   /** The SDK's `fetch` option. Tests always pass a fake. */
@@ -72,7 +71,7 @@ export interface AnthropicJudgeDeps {
 export function createAnthropicJudge(apiKey: string, deps: AnthropicJudgeDeps): Judge {
   // Built on the first call, so a missing key is reported by the command, not the SDK.
   let anthropic: Anthropic | undefined;
-  const tracer = deps.tracerProvider.getTracer(TRACER_SCOPE);
+  const tracer = deps.tracerProvider.getTracer(EVALS_SCOPE);
 
   return {
     model: JUDGE_MODEL,

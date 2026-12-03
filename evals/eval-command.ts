@@ -28,6 +28,7 @@ import {
   writeBaseline,
 } from "./baseline";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
+import { EVALS_SCOPE, EXIT_GATE_FAILED, EXIT_OK, EXIT_USAGE, missingApiKey } from "./common";
 import { allergenGate, runChecks, shown, type RunResult } from "./checks";
 import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
 import type { Judge } from "./judge/judge";
@@ -61,14 +62,7 @@ export interface EvalDeps {
   env: Readonly<Record<string, string | undefined>>;
 }
 
-export const EXIT_OK = 0;
-/** The allergen gate failed on at least one run. */
-export const EXIT_GATE_FAILED = 1;
-/** Nothing ran: bad flags, no key, or a malformed case. */
-export const EXIT_USAGE = 2;
-
 const DEFAULT_RUNS = 3;
-const TRACER_SCOPE = "quecomemos-evals";
 const CONCURRENCY = 3;
 
 export async function run(argv: readonly string[], deps: EvalDeps): Promise<number> {
@@ -85,7 +79,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     return EXIT_USAGE;
   }
 
-  if ((deps.env.ANTHROPIC_API_KEY ?? "").trim() === "") {
+  if (missingApiKey(deps.env)) {
     deps.stdout.write(
       "Falta ANTHROPIC_API_KEY. Las evaluaciones llaman a la API real de Claude: añade la clave a .env y vuelve a ejecutar `pnpm eval`.\n",
     );
@@ -214,7 +208,7 @@ function tracedRunCase(
   models: RouteModels,
   deps: EvalDeps,
 ): Promise<RunRecord> {
-  const tracer = deps.tracerProvider.getTracer(TRACER_SCOPE);
+  const tracer = deps.tracerProvider.getTracer(EVALS_SCOPE);
   return tracer.startActiveSpan(
     "eval.case_run",
     {

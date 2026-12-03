@@ -5,6 +5,7 @@
 import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { EXIT_NOT_CALIBRATED, EXIT_OK, EXIT_USAGE, missingApiKey } from "./common";
 import { JudgeError, type Judge } from "./judge/judge";
 import { JUDGE_CRITERIA, PASS_SCORE, RUBRIC_VERSION, type JudgeCriterion } from "./judge/rubric";
 import { CRITERION_LABELS } from "./report";
@@ -26,12 +27,6 @@ export interface CalibrateDeps {
   stdout: { write(text: string): void };
   env: Readonly<Record<string, string | undefined>>;
 }
-
-export const EXIT_OK = 0;
-/** The judge is not calibrated. */
-export const EXIT_NOT_CALIBRATED = 1;
-/** Nothing ran: bad flags, no key, or a malformed file. */
-export const EXIT_USAGE = 2;
 
 /** The judge runs this many times per entry; its score per criterion is the median. */
 const JUDGE_RUNS = 3;
@@ -87,7 +82,7 @@ async function calibrate(deps: CalibrateDeps): Promise<number> {
     );
     return EXIT_OK;
   }
-  if ((deps.env.ANTHROPIC_API_KEY ?? "").trim() === "") {
+  if (missingApiKey(deps.env)) {
     deps.stdout.write(
       "Falta ANTHROPIC_API_KEY. La calibración llama a la API real de Claude: añade la clave a .env y vuelve a ejecutar `pnpm eval:calibrate`.\n",
     );

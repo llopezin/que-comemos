@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { CHECK_NAMES, type CheckName, type Route } from "./cases";
+import { EXIT_OK, EXIT_USAGE } from "./common";
 import { JUDGE_CRITERIA, type JudgeCriterion } from "./judge/rubric";
 import { CHECK_LABELS, CRITERION_LABELS, fraction, seconds, stat, usd } from "./report";
 
@@ -13,10 +14,6 @@ export interface CompareDeps {
   rootDir: string;
   stdout: { write(text: string): void };
 }
-
-export const EXIT_OK = 0;
-/** Fewer than two reports, or one that can't be read. */
-export const EXIT_USAGE = 2;
 
 const routeTag = z.object({ promptVersion: z.string(), model: z.string() });
 

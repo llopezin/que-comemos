@@ -24,6 +24,7 @@ import {
   type CannedResponse,
 } from "../test/support/anthropic-sse";
 import { cards } from "../test/support/scenarios";
+import { evalAiClientConfig } from "./common";
 import { run, type EvalDeps } from "./eval-command";
 import { createAnthropicJudge } from "./judge/judge";
 
@@ -88,9 +89,9 @@ function setUp(runs: number, ai: CannedResponse = proposal) {
   const judgeFetch = createFakeAnthropicFetch(Array.from({ length: runs * 2 }, () => judgeReply));
   let out = "";
   const deps: EvalDeps = {
-    aiClientFor: () =>
+    aiClientFor: (models) =>
       createAnthropicAiClient("sk-test", {
-        config: loadConfig({}),
+        config: evalAiClientConfig(loadConfig({}), models),
         clock,
         random: () => 0.5,
         tracerProvider,

@@ -2,6 +2,7 @@
 // with tsx, outside Vitest. Calls the real Claude API (except `--append`): it
 // costs money and never runs in CI.
 import { trace } from "@opentelemetry/api";
+import { loadDotEnv } from "../src/server/env";
 import { run } from "./calibrate-command";
 import { createAnthropicJudge } from "./judge/judge";
 
@@ -17,12 +18,3 @@ process.exitCode = await run(process.argv.slice(2), {
   stdout: process.stdout,
   env,
 });
-
-/** Loads `.env` into `process.env` if it exists, as the server does. */
-function loadDotEnv(): void {
-  try {
-    process.loadEnvFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-}
