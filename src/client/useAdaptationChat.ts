@@ -5,7 +5,7 @@ import type { ShownRecipeCard } from "../shared/recipes";
 import type { AdaptationsValidationError } from "../shared/adaptations";
 import type { Api } from "./api";
 import { diffCards, type CardDiff } from "./card-diff";
-import { failureMessage } from "./chat-failures";
+import { failureMessage, REJECTED } from "./chat-failures";
 import { buildChatWindow, type ChatMessage } from "./chat-messages";
 import { UsageLimitContext } from "./usage-limit";
 
@@ -158,6 +158,12 @@ export function useAdaptationChat(
             }));
             return;
           case "validation":
+            if (outcome.error.field !== "message") {
+              // Not the Person's doing: say so in the chat, and keep the message.
+              failWith(REJECTED);
+              setDraft(message);
+              return;
+            }
             // The turn never happened: take it out, and give the message back.
             setMessages((prev) => prev.filter((m) => m.id !== replyId && m.id !== addedId));
             setRejected({ message, error: outcome.error });

@@ -36,6 +36,16 @@ const GENERIC: AppMessage = {
   retry: true,
 };
 
+/**
+ * Our 400 on the card, the window or the allergies: the client sent something
+ * the server can't take, so re-sending won't help, but choosing the recipe
+ * again starts a clean chat.
+ */
+export const REJECTED: AppMessage = {
+  role: "app",
+  text: "No hemos podido enviar tu mensaje. Prueba a elegir la receta otra vez.",
+};
+
 export function failureMessage(failure: ChatFailure): AppMessage {
   if (failure.type !== "error") return GENERIC;
   switch (failure.kind) {

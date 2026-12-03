@@ -344,3 +344,28 @@ describe("our 429 on a chat message, the IP floor", () => {
     expect(chatFetches).toBe(1);
   });
 });
+
+describe("a 400 on the card, the window or the allergies", () => {
+  const REJECTED = "No hemos podido enviar tu mensaje. Prueba a elegir la receta otra vez.";
+
+  it.each(["card", "window", "allergies"] as const)(
+    "shows an app message without Reintentar when the server refuses the %s, and keeps the message in the field",
+    async (field) => {
+      const { person } = await openTortilla([], {
+        network: (request, forward) =>
+          new URL(request.url).pathname === ADAPTATIONS_PATH
+            ? Promise.resolve(
+                Response.json({ error: "validation", field, reason: "invalid" }, { status: 400 }),
+              )
+            : forward(request),
+      });
+
+      await sendMessage(person);
+
+      const app = await findAppMessage(REJECTED);
+      expect(within(app).queryByRole("button", { name: "Reintentar" })).toBeNull();
+      expect(messageField().value).toBe(MESSAGE);
+      expectCardUntouched();
+    },
+  );
+});
