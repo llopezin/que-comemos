@@ -177,6 +177,39 @@ export function stallingResponse(body: string) {
   };
 }
 
+/**
+ * A 200 stream that sends one SSE frame each time the reader asks for more,
+ * then closes. An abort errors it, as a real connection would, so a timer
+ * that fires while the reader holds a frame shows.
+ */
+export function pacedResponse(body: string) {
+  return ({ signal }: CannedRequest): Response => {
+    const frames = body
+      .split("\n\n")
+      .filter((frame) => frame !== "")
+      .map((frame) => new TextEncoder().encode(`${frame}\n\n`));
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        },
+        pull(controller) {
+          const frame = frames.shift();
+          if (frame === undefined) controller.close();
+          else controller.enqueue(frame);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream", "request-id": "req_test_paced" },
+    });
+  };
+}
+
 export interface CapturedRequest {
   url: string;
   body: Record<string, unknown>;
