@@ -1,5 +1,6 @@
 // The one module every server call goes through. It takes `fetch` so tests
 // can route calls into the in-process server (see test/support/render-app).
+import { SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
 
 export type Fetch = typeof globalThis.fetch;
 
@@ -10,15 +11,33 @@ export interface Api {
   checkHealth(): Promise<HealthStatus>;
 }
 
-export function createApi(fetch: Fetch = globalThis.fetch.bind(globalThis)): Api {
+/** The browser's tracer. A no-op until `initTelemetry()` registers a provider. */
+export const webTracer = (): Tracer => trace.getTracer("quecomemos-web");
+
+/**
+ * Each call reads `globalThis.fetch` at call time, so the fetch instrumentation
+ * applies even if it is registered after the Api is built.
+ */
+const browserFetch: Fetch = (input, init) => globalThis.fetch(input, init);
+
+export function createApi(fetch: Fetch = browserFetch, tracer: Tracer = webTracer()): Api {
   return {
-    async checkHealth() {
-      try {
-        const res = await fetch("/api/health");
-        return res.status === 200 ? "ok" : "unreachable";
-      } catch {
-        return "unreachable";
-      }
+    checkHealth() {
+      // The fetch must start synchronously inside the span: StackContextManager
+      // only carries context synchronously, and the fetch instrumentation reads
+      // the active context to parent its span and build `traceparent`.
+      return tracer.startActiveSpan("ui.health", async (span) => {
+        let status: HealthStatus;
+        try {
+          const res = await fetch("/api/health");
+          status = res.status === 200 ? "ok" : "unreachable";
+        } catch {
+          status = "unreachable";
+        }
+        if (status === "unreachable") span.setStatus({ code: SpanStatusCode.ERROR });
+        span.end();
+        return status;
+      });
     },
   };
 }
