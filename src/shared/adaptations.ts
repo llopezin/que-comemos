@@ -62,9 +62,10 @@ export type AdaptationsValidationError = z.infer<typeof adaptationsValidationErr
 export type AdaptationLiveEvent = { type: "text"; delta: string } | { type: "card_pending" };
 
 // --- The stream --------------------------------------------------------------
-// Every turn ends with exactly one `done` or one `error`, except a cut or an
-// abort, which closes with nothing. `card` and `not_applied` come before
-// `done`. There is no `retrying` event.
+// Every turn ends with exactly one `done` or one `error`, except a cut, a
+// text-only reply cut off at `max_tokens`, or an abort, which closes with
+// nothing: the client shows the first two as cut. `card` and `not_applied`
+// come before `done`. There is no `retrying` event.
 
 export const ADAPTATIONS_ERROR_KINDS = ["overloaded", "timeout", "refusal"] as const;
 
