@@ -105,7 +105,7 @@ export function toCalibrationEntries(file: ReviewFile): CalibrationEntry[] {
     human: {
       scores: Object.fromEntries(
         Object.entries(entry.human.scores).flatMap(([criterion, score]) =>
-          score === null || score === undefined ? [] : [[criterion, score]],
+          score === null ? [] : [[criterion, score]],
         ),
       ),
       note: entry.human.note,

@@ -516,9 +516,7 @@ describe("pnpm eval against the Baseline", () => {
 
     expect(await settle([], h.deps)).toBe(0);
 
-    expect(h.stdout()).toContain(
-      `revisión humana pendiente: \`evals/reviews/${OLD_RUN_ID}.yaml\``,
-    );
+    expect(h.stdout()).toContain(`revisión humana pendiente: \`evals/reviews/${OLD_RUN_ID}.yaml\``);
   });
 
   it("counts a missing review file as pending", async () => {
@@ -545,7 +543,6 @@ describe("pnpm eval against the Baseline", () => {
     expect((await readBaseline()).runId).toBe(RUN_ID);
   });
 });
-
 
 /** The review file fields the tests read. */
 interface ReviewFileData {

@@ -154,13 +154,11 @@ function flagsFor(before: StoredSummary, now: CaseSummary): string[] {
 
   const passRates: [string, number, number | undefined][] = [
     ["Puerta de alérgenos", now.gatePassed, before.gatePassed],
-    ...Object.entries(now.checks).map(
-      ([name, passed]): [string, number, number | undefined] => [
-        CHECK_LABELS[name as keyof typeof CHECK_LABELS] ?? name,
-        passed ?? 0,
-        before.checks[name],
-      ],
-    ),
+    ...Object.entries(now.checks).map(([name, passed]): [string, number, number | undefined] => [
+      labelOf(CHECK_LABELS, name),
+      passed,
+      before.checks[name],
+    ]),
   ];
   for (const [label, passed, passedBefore] of passRates) {
     if (passedBefore === undefined) continue;
@@ -177,12 +175,16 @@ function flagsFor(before: StoredSummary, now: CaseSummary): string[] {
     const meanBefore = before.judge?.criteria[criterion]?.mean;
     if (meanBefore === undefined) continue;
     if (meanBefore - stats.mean >= JUDGE_DROP_THRESHOLD - EPSILON) {
-      const label = CRITERION_LABELS[criterion as keyof typeof CRITERION_LABELS] ?? criterion;
+      const label = labelOf(CRITERION_LABELS, criterion);
       flags.push(`${label}: media ${meanBefore.toFixed(2)} → ${stats.mean.toFixed(2)}`);
     }
   }
 
-  if (now.costUsd !== null && before.costUsd !== null && rose(before.costUsd.mean, now.costUsd.mean)) {
+  if (
+    now.costUsd !== null &&
+    before.costUsd !== null &&
+    rose(before.costUsd.mean, now.costUsd.mean)
+  ) {
     flags.push(
       `Coste medio por ejecución: ${usd(before.costUsd.mean)} → ${usd(now.costUsd.mean)} (${percent(before.costUsd.mean, now.costUsd.mean)})`,
     );
@@ -193,6 +195,11 @@ function flagsFor(before: StoredSummary, now: CaseSummary): string[] {
     );
   }
   return flags;
+}
+
+/** The Spanish label, or the key itself for a check or criterion this build doesn't know. */
+function labelOf(labels: Readonly<Record<string, string>>, key: string): string {
+  return Object.hasOwn(labels, key) ? (labels[key] as string) : key;
 }
 
 /** A rise of ≥ 25 %. A zero reference can't rise by a fraction, so it never flags. */
