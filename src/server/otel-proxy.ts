@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Logger } from "./logger";
+import type { Logger } from "./app";
 
 export interface OtelProxyDeps {
   /** The collector's base URL; with none, browser spans are dropped. */

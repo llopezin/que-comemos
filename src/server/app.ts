@@ -1,10 +1,14 @@
 import { Hono } from "hono";
 import type { Config } from "./config";
-import type { Logger } from "./logger";
 import { otelProxy } from "./otel-proxy";
 import { requestTelemetry } from "./request-telemetry";
 
-export type { Logger } from "./logger";
+/** What the app logs through. `createLogger()` (pino) satisfies it. */
+export interface Logger {
+  info(obj: object, msg?: string): void;
+  warn(obj: object, msg?: string): void;
+  error(obj: object, msg?: string): void;
+}
 
 export interface Clock {
   now(): Date;

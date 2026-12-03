@@ -2,8 +2,7 @@ import { context } from "@opentelemetry/api";
 import { getRPCMetadata, RPCType } from "@opentelemetry/core";
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
-import type { Clock } from "./app";
-import type { Logger } from "./logger";
+import type { Clock, Logger } from "./app";
 
 /**
  * Names the HttpInstrumentation server span after the matched Hono route
