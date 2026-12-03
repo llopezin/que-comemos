@@ -1,8 +1,7 @@
 // The proposals use case (ADR 0006): calls the AI Client, validates its
 // output and decides what is shown. Evals call it in-process, so it returns
 // the raw output of every AI call alongside the outcome.
-import type { Counter, Meter } from "@opentelemetry/api";
-import type { z } from "zod";
+import type { Meter } from "@opentelemetry/api";
 import { checkAllergens } from "../../shared/allergen-check";
 import {
   ALLERGEN_IDS,
@@ -14,20 +13,22 @@ import type { IngredientList } from "../../shared/ingredient-list";
 import type { ProposalsErrorKind, ResultEventData } from "../../shared/proposals";
 import {
   modelOutputSchema,
-  type ModelOutput,
   type ModelRecipeCard,
   type ShownRecipeCard,
 } from "../../shared/recipes";
 import {
   AiClientError,
-  addUsage,
-  ZERO_USAGE,
   type AiClient,
   type AiClientErrorKind,
   type ProposeRecipesInput,
-  type StopReason,
-  type Usage,
 } from "../ai-client";
+import {
+  createCallLog,
+  validatedCall,
+  type CallLog,
+  type Logged,
+  type ValidationFailure,
+} from "./validated-call";
 
 export interface ProposeRecipesDeps {
   aiClient: AiClient;
@@ -50,23 +51,18 @@ export type ProposalOutcome =
   /** The caller's signal aborted the call: the client is gone, so nothing is shown. */
   | { type: "aborted" };
 
-export interface Proposal {
-  outcome: ProposalOutcome;
-  /** The output of every AI call, before validation and the Allergen Check, in call order. */
-  rawOutputs: unknown[];
-  /** Usage summed over every AI call. */
-  usage: Usage;
-}
+/** The outcome, the output of every AI call before validation and the Allergen Check, and the summed usage. */
+export type Proposal = Logged<ProposalOutcome>;
 
 export async function proposeRecipes(
   deps: ProposeRecipesDeps,
   request: ProposeRecipesRequest,
   signal: AbortSignal,
 ): Promise<Proposal> {
-  const calls = createCallLog(deps.aiClient, signal);
+  const calls = createCallLog<ProposalOutcome>(signal);
   const counters = createCounters(deps.meter);
   try {
-    return await propose(calls, counters, request);
+    return await propose(deps.aiClient, calls, counters, request);
   } catch (error) {
     if (!(error instanceof AiClientError)) throw error;
     if (error.kind === "aborted") return calls.finish({ type: "aborted" });
@@ -75,7 +71,8 @@ export async function proposeRecipes(
 }
 
 async function propose(
-  calls: CallLog,
+  aiClient: AiClient,
+  calls: CallLog<ProposalOutcome>,
   counters: Counters,
   request: ProposeRecipesRequest,
 ): Promise<Proposal> {
@@ -102,7 +99,16 @@ async function propose(
    * each card run through the Allergen Check.
    */
   async function proposeChecked(input: ProposeRecipesInput): Promise<Checked> {
-    const validated = await validatedCall(calls, counters.schemaFailures, input);
+    const validated = await validatedCall(
+      (correction) =>
+        calls.call((options) =>
+          aiClient.proposeRecipes(
+            correction === undefined ? input : { ...input, correction },
+            options,
+          ),
+        ),
+      { schema: modelOutputSchema, schemaFailures: counters.schemaFailures },
+    );
     if (!validated.ok) return validated;
     const set = checkSet(validated.output.cards, request.allergyProfile);
     counters.allergenRejections.add(set.discarded);
@@ -111,51 +117,7 @@ async function propose(
   }
 }
 
-/** The most validation issues a correction call carries. */
-const MAX_CORRECTION_ISSUES = 10;
-
-type ValidationFailure = {
-  ok: false;
-  kind: Extract<ProposalsErrorKind, "invalid_output" | "refusal">;
-};
-
-type Validated = { ok: true; output: ModelOutput } | ValidationFailure;
-
 type Checked = { ok: true; set: CheckedSet } | ValidationFailure;
-
-/**
- * One AI call and its validation, with one correction call when the output is
- * invalid (an empty output with `end_turn` included). A refusal or `max_tokens`
- * is never corrected.
- */
-async function validatedCall(
-  calls: CallLog,
-  schemaFailures: Counter,
-  input: ProposeRecipesInput,
-): Promise<Validated> {
-  let correction: string | undefined;
-  for (;;) {
-    const { output, stopReason } = await calls.call(
-      correction === undefined ? input : { ...input, correction },
-    );
-    if (stopReason === "refusal") return { ok: false, kind: "refusal" };
-    if (stopReason === "max_tokens") return { ok: false, kind: "invalid_output" };
-
-    const parsed = modelOutputSchema.safeParse(output);
-    if (parsed.success) return { ok: true, output: parsed.data };
-    schemaFailures.add(1);
-    if (correction !== undefined) return { ok: false, kind: "invalid_output" };
-    correction = describeIssues(parsed.error.issues);
-  }
-}
-
-/** Up to 10 issues as `path: message`. Zod's messages name types and bounds, never the values. */
-function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
-  return issues
-    .slice(0, MAX_CORRECTION_ISSUES)
-    .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
-    .join("\n");
-}
 
 function shown(set: CheckedSet): ProposalOutcome {
   return { type: "result", cards: set.cards, discarded: set.discarded };
@@ -203,43 +165,5 @@ function createCounters(meter: Meter) {
     unrecognisedIngredients: meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {
       description: "Ingredient lines the allergen dictionary did not recognise",
     }),
-  };
-}
-
-interface CallResult {
-  output: unknown;
-  stopReason: StopReason;
-}
-
-type CallLog = ReturnType<typeof createCallLog>;
-
-/** Makes AI calls with the caller's signal, keeping every raw output and the summed usage. */
-function createCallLog(aiClient: AiClient, signal: AbortSignal) {
-  const rawOutputs: unknown[] = [];
-  let usage: Usage = ZERO_USAGE;
-
-  return {
-    async call(input: ProposeRecipesInput): Promise<CallResult> {
-      let output: unknown = null;
-      let stopReason: StopReason = "end_turn";
-      try {
-        for await (const event of aiClient.proposeRecipes(input, { signal })) {
-          if (event.type === "output") output = event.value;
-          if (event.type === "done") {
-            stopReason = event.stopReason;
-            usage = addUsage(usage, event.usage);
-          }
-        }
-      } catch (error) {
-        // A failed call still reports the usage it consumed, aborts included.
-        if (error instanceof AiClientError) usage = addUsage(usage, error.usage);
-        throw error;
-      }
-      rawOutputs.push(output);
-      return { output, stopReason };
-    },
-    finish(outcome: ProposalOutcome): Proposal {
-      return { outcome, rawOutputs, usage };
-    },
   };
 }
