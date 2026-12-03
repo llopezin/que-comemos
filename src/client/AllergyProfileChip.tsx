@@ -18,7 +18,7 @@ export function AllergyProfileChip({
   return (
     <button
       type="button"
-      className="mesa-profile-chip"
+      className="header-chip"
       aria-controls={controls}
       aria-expanded={drawerOpen}
       onClick={onToggleDrawer}

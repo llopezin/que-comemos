@@ -20,7 +20,7 @@ export function SidePanel({ id, title, open, note, onClose, children }: SidePane
     <section id={id} aria-labelledby={headingId} className="side-panel drawer-open" hidden={!open}>
       <h2 id={headingId}>{title}</h2>
       {children}
-      <p className="allergy-note">{note}</p>
+      <p className="panel-note">{note}</p>
       <button type="button" className="drawer-close" onClick={onClose}>
         Cerrar
       </button>

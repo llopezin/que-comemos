@@ -59,7 +59,7 @@ export function FavouritesPanel({
                 )}
                 <button
                   type="button"
-                  className="shopping-remove"
+                  className="remove-button"
                   aria-label={`Quitar ${card.name}`}
                   onClick={() => {
                     favourites.remove(favouriteId);

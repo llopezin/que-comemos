@@ -322,8 +322,8 @@ h2 {
   margin-top: 6px;
 }
 
-/* «Alergias e intolerancias» */
-.mesa-profile-chip {
+/* Header chips: «Alergias e intolerancias» and the side panels' */
+.header-chip {
   font: inherit;
   font-size: 13px;
   padding: 4px 12px;
@@ -360,7 +360,7 @@ h2 {
   grid-template-columns: 1fr;
 }
 
-.allergy-note {
+.panel-note {
   margin: 8px 0 0;
   font-size: 12px;
   color: #6b5d4f;
@@ -444,7 +444,7 @@ h2 {
 }
 
 .favourites-list button,
-.shopping-remove,
+.remove-button,
 .shopping-clear,
 .recipe-card-actions button {
   font: inherit;
@@ -456,7 +456,7 @@ h2 {
   cursor: pointer;
 }
 
-.shopping-remove {
+.remove-button {
   padding: 0 6px;
 }
 

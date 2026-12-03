@@ -183,10 +183,10 @@ export function App({ api }: AppProps) {
         >
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
           <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
-          <p className="allergy-note">
+          <p className="panel-note">
             No podemos tener en cuenta otras alergias. Revisa siempre las etiquetas.
           </p>
-          <p className="allergy-note">
+          <p className="panel-note">
             Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
           </p>
           {/* While the first proposal waits on the profile, this is its save: shown at every width. */}

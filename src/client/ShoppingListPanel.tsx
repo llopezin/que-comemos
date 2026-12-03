@@ -38,7 +38,7 @@ export function ShoppingListPanel({ id, open, list, onClose }: ShoppingListPanel
                 </label>
                 <button
                   type="button"
-                  className="shopping-remove"
+                  className="remove-button"
                   aria-label={`Quitar ${item.name}`}
                   onClick={() => {
                     list.remove(item.key);

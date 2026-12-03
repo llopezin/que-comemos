@@ -11,7 +11,7 @@ export function PanelChip({ label, controls, open, onToggle }: PanelChipProps) {
   return (
     <button
       type="button"
-      className="mesa-profile-chip"
+      className="header-chip"
       aria-controls={controls}
       aria-expanded={open}
       onClick={onToggle}
