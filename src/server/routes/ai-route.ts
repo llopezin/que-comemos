@@ -64,7 +64,7 @@ export function openAiCall(
   const budget = usageLimit.check(personId);
   if (!budget.allowed) return { ok: false, response: limited(c, "person", budget.resetAt) };
   const charge = (usage: Usage) => {
-    usageLimit.charge(personId, estimateCost(model, usage) ?? 0);
+    usageLimit.charge(personId, costOf(deps, model, usage));
   };
   try {
     return { ok: true, aiClient: deps.aiClientFactory(), charge };
@@ -75,6 +75,17 @@ export function openAiCall(
       response: c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503),
     };
   }
+}
+
+/**
+ * The estimated cost of `usage` on `model`. Config refuses an unpriced model
+ * at startup, so $0 with a warning is only a defensive fallback.
+ */
+function costOf(deps: AppDeps, model: string, usage: Usage): number {
+  const cost = estimateCost(model, usage);
+  if (cost !== undefined) return cost;
+  deps.logger.warn({ model }, "No price for the model: charged $0 to the Usage Limit");
+  return 0;
 }
 
 function limited(c: Context, scope: UsageLimitError["scope"], resetAt: Date): Response {

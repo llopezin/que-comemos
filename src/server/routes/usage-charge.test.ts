@@ -20,6 +20,7 @@ import { readSseEvents } from "../../../test/support/sse";
 import type { Usage } from "../ai-client";
 import { createApp } from "../app";
 import { loadConfig } from "../config";
+import { createLogger } from "../logger";
 
 const ANA = "4f6c1a52-3b9e-4d1a-9c7e-2b8f0e5d6a31";
 /** Midday in Madrid (UTC+1 in January). */
@@ -52,10 +53,18 @@ function proposal(usage: Usage): Script {
   return [output({ cards: [cards.tortilla, cards.revuelto] }), done({ usage })];
 }
 
-function setup(scripts: readonly Script[]) {
+function setup(scripts: readonly Script[], options: { recipesModel?: string } = {}) {
   const ai = createFakeAiClient(scripts);
+  const base = loadConfig({});
+  // Spread past loadConfig, which refuses an unpriced model.
+  const config = {
+    ...base,
+    ai: { ...base.ai, recipesModel: options.recipesModel ?? base.ai.recipesModel },
+  };
+  const logLines: string[] = [];
+  const logger = createLogger({ destination: { write: (line: string) => logLines.push(line) } });
   const app = createApp(
-    testDeps({ clock: { now: () => new Date(T0) }, aiClientFactory: () => ai }),
+    testDeps({ config, logger, clock: { now: () => new Date(T0) }, aiClientFactory: () => ai }),
   );
   /** Sends the request and returns as soon as the headers are in. */
   const open = (path: string, body: unknown, personId?: string, signal?: AbortSignal) =>
@@ -76,6 +85,7 @@ function setup(scripts: readonly Script[]) {
   };
   return {
     ai,
+    logLines,
     propose: (personId?: string) => send("/api/proposals", proposalsBody, personId),
     chat: (personId?: string) => send("/api/adaptations", chatBody, personId),
     openProposal: (personId: string, signal: AbortSignal) =>
@@ -209,5 +219,24 @@ describe("charging the Usage Limit (row 11)", () => {
     expect((await propose(issued)).status).toBe(429);
     expect((await propose(ANA)).status).toBe(200);
     expect(ai.calls).toHaveLength(2);
+  });
+
+  it("charges $0 for a model with no price, and warns with the model id only", async () => {
+    const { ai, logLines, propose } = setup(
+      [proposal(outputTokens(1_000_000)), proposal(outputTokens(0))],
+      { recipesModel: "claude-unpriced-0" },
+    );
+
+    expect((await propose(ANA)).status).toBe(200);
+
+    expect((await propose(ANA)).status).toBe(200);
+    expect(ai.calls).toHaveLength(2);
+    const warnings = logLines.filter((line) => line.includes("claude-unpriced-0"));
+    expect(warnings).toHaveLength(2);
+    for (const line of warnings) {
+      expect(JSON.parse(line)).toMatchObject({ level: "warn", model: "claude-unpriced-0" });
+      expect(line).not.toContain(ANA);
+      expect(line).not.toContain("huevos");
+    }
   });
 });
