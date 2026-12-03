@@ -129,7 +129,12 @@ describe("POST /api/proposals, input validation (row 12)", () => {
     const res = await app.request("/api/proposals", post({ ingredients, allergies: [] }));
 
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "validation", field: "ingredients", reason, max: 1000 });
+    expect(await res.json()).toEqual({
+      error: "validation",
+      field: "ingredients",
+      reason,
+      max: 1000,
+    });
     expect(ai.calls).toHaveLength(0);
   });
 
@@ -157,7 +162,11 @@ describe("POST /api/proposals, input validation (row 12)", () => {
     );
 
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "validation", field: "allergies", reason: "invalid" });
+    expect(await res.json()).toEqual({
+      error: "validation",
+      field: "allergies",
+      reason: "invalid",
+    });
     expect(ai.calls).toHaveLength(0);
   });
 

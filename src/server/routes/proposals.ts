@@ -61,8 +61,7 @@ async function readJson(c: Context): Promise<unknown> {
 }
 
 type Validated =
-  | { ok: true; request: ProposeRecipesRequest }
-  | { ok: false; error: ValidationError };
+  { ok: true; request: ProposeRecipesRequest } | { ok: false; error: ValidationError };
 
 function validate(body: unknown): Validated {
   const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};

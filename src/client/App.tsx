@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import type { ProfileEntryId } from "../shared/allergens";
+import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
 import type { Api, HealthStatus } from "./api";
+import { IngredientListForm } from "./IngredientListForm";
+import { ProposalsView } from "./ProposalsView";
+import { useProposals, type ProposalsState } from "./useProposals";
+
+/** The Allergy Profile until the profile checklist lands. */
+const NO_ALLERGIES: readonly ProfileEntryId[] = [];
 
 export interface AppProps {
   api: Api;
@@ -8,6 +16,19 @@ export interface AppProps {
 /** The "Mesa de trabajo": header, sidebar (Ingredient List, Allergy Profile) and main area. */
 export function App({ api }: AppProps) {
   const serverHealth = useServerHealth(api);
+  const [ingredients, setIngredients] = useState("");
+  const [emptyListTried, setEmptyListTried] = useState(false);
+  const proposals = useProposals(api);
+  const allergies = NO_ALLERGIES;
+
+  function propose() {
+    if (isBlank(ingredients)) {
+      setEmptyListTried(true);
+      return;
+    }
+    setEmptyListTried(false);
+    proposals.propose({ ingredients, allergies });
+  }
 
   return (
     <div className="mesa">
@@ -19,6 +40,12 @@ export function App({ api }: AppProps) {
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
           <h2 id="ingredient-list-heading">Lo que tienes</h2>
+          <IngredientListForm
+            value={ingredients}
+            onChange={setIngredients}
+            onSubmit={propose}
+            message={emptyListTried ? EMPTY_LIST : tooLongMessage(proposals.state, ingredients)}
+          />
         </section>
         <section aria-labelledby="allergy-profile-heading">
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
@@ -30,9 +57,21 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
+        <ProposalsView state={proposals.state} />
       </main>
     </div>
   );
+}
+
+const EMPTY_LIST = "Escribe al menos un ingrediente.";
+
+/** The server's too-long answer, counted on the list as it is now. */
+function tooLongMessage(state: ProposalsState, ingredients: string): string | undefined {
+  if (state.status !== "settled" || state.outcome.type !== "validation") return undefined;
+  const { error } = state.outcome;
+  if (error.field !== "ingredients" || error.reason !== "too_long") return undefined;
+  const length = codePointLength(ingredients);
+  return `La lista es demasiado larga (${String(length)}/${String(INGREDIENT_LIST_MAX)} caracteres). Recórtala un poco.`;
 }
 
 /**

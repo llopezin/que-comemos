@@ -53,7 +53,12 @@ export type AiUnavailableError = z.infer<typeof aiUnavailableErrorSchema>;
 
 // --- The stream: exactly one terminal event ---------------------------------
 
-export const PROPOSALS_ERROR_KINDS = ["overloaded", "timeout", "invalid_output", "refusal"] as const;
+export const PROPOSALS_ERROR_KINDS = [
+  "overloaded",
+  "timeout",
+  "invalid_output",
+  "refusal",
+] as const;
 
 export type ProposalsErrorKind = (typeof PROPOSALS_ERROR_KINDS)[number];
 
