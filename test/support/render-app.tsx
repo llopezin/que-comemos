@@ -17,6 +17,8 @@ import { loadConfig } from "../../src/server/config";
 import type { AppDeps } from "../../src/server/deps";
 import { createLogger } from "../../src/server/logger";
 import { createFakeAiClient } from "./fake-ai-client";
+import { createTestMetrics } from "./metrics";
+import { TEST_CLIENT_IP } from "./server-deps";
 
 // Vitest runs without globals, so Testing Library can't register this itself.
 afterEach(cleanup);
@@ -55,6 +57,8 @@ export function testDeps(overrides: Partial<AppDeps> = {}): AppDeps {
     tracerProvider: new TracerProvider({
       spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
     }),
+    meterProvider: createTestMetrics().meterProvider,
+    clientIp: () => TEST_CLIENT_IP,
     logger: createLogger({ destination: { write: () => {} } }),
     fetch: () => Promise.reject(new Error("unexpected outbound fetch from the app")),
     aiClientFactory: () => createFakeAiClient([]),

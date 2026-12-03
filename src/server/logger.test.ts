@@ -52,4 +52,26 @@ describe("createLogger", () => {
     expect(text).not.toContain("sk-ant-top-level-key");
     expect(JSON.parse(text)).toMatchObject({ msg: "request" });
   });
+
+  it("redacts the Allergy Profile, the Ingredient List and chat messages, top-level or nested", () => {
+    const { logger, output } = captureLogger();
+
+    logger.info(
+      {
+        ingredients: "secret-ingredients",
+        allergies: ["secret-allergy"],
+        messages: [{ content: "secret-message" }],
+        body: {
+          ingredients: "nested-ingredients",
+          allergies: ["nested-allergy"],
+          messages: ["nested-message"],
+        },
+      },
+      "proposal",
+    );
+
+    const text = output();
+    for (const secret of ["secret-", "nested-"]) expect(text).not.toContain(secret);
+    expect(JSON.parse(text)).toMatchObject({ msg: "proposal", ingredients: "[Redacted]" });
+  });
 });

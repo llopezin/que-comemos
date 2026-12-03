@@ -1,0 +1,56 @@
+import { useId, type SyntheticEvent } from "react";
+import { codePointLength, INGREDIENT_LIST_MAX } from "../shared/ingredient-list";
+
+export interface IngredientListFormProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  /** The inline message under the field: the empty-list or too-long text. */
+  message: string | undefined;
+}
+
+/** «Lo que tienes»: the Ingredient List, its live counter and Proponer. */
+export function IngredientListForm({
+  value,
+  onChange,
+  onSubmit,
+  message,
+}: IngredientListFormProps) {
+  const fieldId = useId();
+  const messageId = useId();
+  const length = codePointLength(value);
+  const overCap = length > INGREDIENT_LIST_MAX;
+
+  function submit(event: SyntheticEvent) {
+    event.preventDefault();
+    onSubmit();
+  }
+
+  return (
+    <form className="ingredient-list" onSubmit={submit} noValidate>
+      <label htmlFor={fieldId} className="visually-hidden">
+        Lo que tienes
+      </label>
+      <textarea
+        id={fieldId}
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        rows={6}
+        placeholder="huevos, patatas, cebolla…"
+        aria-invalid={overCap || message !== undefined}
+        aria-describedby={message === undefined ? undefined : messageId}
+      />
+      <span className={overCap ? "counter over-cap" : "counter"} aria-live="polite">
+        {`${String(length)}/${String(INGREDIENT_LIST_MAX)}`}
+      </span>
+      {message !== undefined && (
+        <p id={messageId} className="field-message">
+          {message}
+        </p>
+      )}
+      <button type="submit">Proponer</button>
+    </form>
+  );
+}

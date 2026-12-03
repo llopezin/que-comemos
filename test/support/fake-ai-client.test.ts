@@ -14,10 +14,11 @@ import {
   output,
   text,
 } from "./fake-ai-client";
+import { cards } from "./scenarios";
 
 const proposeInput: ProposeRecipesInput = {
   ingredientList: "arroz, huevos, tomate",
-  allergyProfile: ["cacahuetes"],
+  allergyProfile: ["peanuts"],
 };
 
 const usage = {
@@ -72,7 +73,7 @@ describe("createFakeAiClient", () => {
     const first = new AbortController().signal;
     const second = new AbortController().signal;
     const adaptInput = {
-      card: { name: "Tortilla" },
+      card: { ...cards.tortilla, allergens: ["eggs" as const] },
       allergyProfile: [],
       window: [],
       request: "sin horno",

@@ -1,10 +1,12 @@
 // The only place the app is wired with real dependencies.
 // Telemetry is started earlier by the ./otel-register and ./telemetry preloads.
 import { fileURLToPath } from "node:url";
-import { trace } from "@opentelemetry/api";
+import { metrics, trace } from "@opentelemetry/api";
 import { serve } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { createAnthropicAiClient } from "./ai/anthropic-client";
 import { createAiClientFactory } from "./ai-client-factory";
 import { createApp } from "./app";
 import { loadProcessConfig } from "./env";
@@ -13,20 +15,33 @@ import { createLogger } from "./logger";
 const config = loadProcessConfig();
 const logger = createLogger();
 
+const clock = { now: () => new Date() };
+const random = Math.random;
+// The providers the telemetry preload registered, or no-ops without a collector.
+const tracerProvider = trace.getTracerProvider();
+const meterProvider = metrics.getMeterProvider();
+
 const app = createApp({
   config,
-  clock: { now: () => new Date() },
-  random: Math.random,
-  // The provider the telemetry preload registered, or a no-op without a collector.
-  tracerProvider: trace.getTracerProvider(),
+  clock,
+  random,
+  tracerProvider,
+  meterProvider,
+  // The socket's remote address. The app is served directly, with no proxy in front.
+  clientIp: (c) => getConnInfo(c).remote.address ?? "unknown",
   logger,
   fetch: globalThis.fetch,
   // The only place the real AI Client is constructed. Tests never reach it.
-  aiClientFactory: createAiClientFactory(config, () => {
-    // The SDK-backed adapter (maxRetries: 0, openTelemetry: false) lands in
-    // Build spec: Recipe proposals.
-    throw new Error("The Anthropic AI Client adapter is not built yet.");
-  }),
+  aiClientFactory: createAiClientFactory(config, (apiKey) =>
+    createAnthropicAiClient(apiKey, {
+      config,
+      clock,
+      random,
+      tracerProvider,
+      meterProvider,
+      logger,
+    }),
+  ),
 });
 
 const server = new Hono();

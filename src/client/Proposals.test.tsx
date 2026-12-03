@@ -1,0 +1,129 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
+import { renderApp } from "../../test/support/render-app";
+import { success } from "../../test/support/scenarios";
+
+function renderWithAi(scripts: readonly Script[] = []) {
+  const ai = createFakeAiClient(scripts);
+  const rendered = renderApp({ deps: { aiClientFactory: () => ai } });
+  const posts = () => rendered.requests.filter((request) => request.method === "POST");
+  return { ai, posts, ...rendered };
+}
+
+const list = () => screen.getByRole("textbox", { name: "Lo que tienes" });
+const proponer = () => screen.getByRole("button", { name: "Proponer" });
+
+describe("proposing from an Ingredient List (row 1)", () => {
+  it("shows a mini-card per proposal: name, time, servings, what's missing and allergens", async () => {
+    const user = userEvent.setup();
+    renderWithAi(success.scripts);
+
+    await user.type(list(), "huevos, patatas, arroz, tomate triturado");
+    await user.click(proponer());
+
+    const proposals = await screen.findByRole("list", { name: "Propuestas" });
+    const items = within(proposals).getAllByRole("listitem");
+    expect(items.map((item) => within(item).getByRole("heading").textContent)).toEqual([
+      "Tortilla de patatas",
+      "Arroz con tomate y huevo",
+      "Revuelto de champiñones",
+    ]);
+    const tortilla = items[0];
+    if (tortilla === undefined) throw new Error("no tortilla card");
+    within(tortilla).getByText("35 min");
+    within(tortilla).getByText("2 raciones");
+    within(tortilla).getByText("Te falta: aceite de oliva, sal");
+    within(tortilla).getByText("Alérgenos: Huevo");
+    const revuelto = items[2];
+    if (revuelto === undefined) throw new Error("no revuelto card");
+    within(revuelto).getByText("Alérgenos: Huevo, Leche");
+  });
+
+  it("sends the list as typed and keeps it after the proposals arrive", async () => {
+    const user = userEvent.setup();
+    const { ai } = renderWithAi(success.scripts);
+
+    await user.type(list(), "huevos, patatas");
+    await user.click(proponer());
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(ai.calls).toMatchObject([
+      { method: "proposeRecipes", input: { ingredientList: "huevos, patatas" } },
+    ]);
+    expect((list() as HTMLTextAreaElement).value).toBe("huevos, patatas");
+  });
+});
+
+describe("the Ingredient List field", () => {
+  it("counts code points live as n/1000", async () => {
+    const user = userEvent.setup();
+    renderWithAi();
+    screen.getByText("0/1000");
+
+    await user.type(list(), "piñón");
+
+    screen.getByText("5/1000");
+  });
+
+  it("turns the counter red past the cap", async () => {
+    const user = userEvent.setup();
+    renderWithAi();
+
+    await user.click(list());
+    await user.paste("a".repeat(1000));
+    expect(screen.getByText("1000/1000").className).not.toContain("over-cap");
+
+    await user.paste("a");
+    expect(screen.getByText("1001/1000").className).toContain("over-cap");
+  });
+
+  it("asks for an ingredient on an empty or blank list, and sends nothing", async () => {
+    const user = userEvent.setup();
+    const { posts } = renderWithAi();
+
+    await user.click(proponer());
+    screen.getByText("Escribe al menos un ingrediente.");
+
+    await user.type(list(), "   ");
+    await user.click(proponer());
+    screen.getByText("Escribe al menos un ingrediente.");
+
+    expect(posts()).toEqual([]);
+  });
+
+  it("shows the server's too-long answer in the same place", async () => {
+    const user = userEvent.setup();
+    const { ai, posts } = renderWithAi();
+
+    await user.click(list());
+    await user.paste("a".repeat(1001));
+    await user.click(proponer());
+
+    await screen.findByText(
+      "La lista es demasiado larga (1001/1000 caracteres). Recórtala un poco.",
+    );
+    await waitFor(() => {
+      expect(posts()).toEqual([{ method: "POST", path: "/api/proposals" }]);
+    });
+    expect(ai.calls).toEqual([]);
+  });
+
+  it("clears the inline message once the list is edited", async () => {
+    const user = userEvent.setup();
+    renderWithAi();
+
+    await user.click(proponer());
+    screen.getByText("Escribe al menos un ingrediente.");
+    await user.type(list(), "huevos");
+    expect(screen.queryByText("Escribe al menos un ingrediente.")).toBeNull();
+
+    await user.clear(list());
+    await user.paste("a".repeat(1001));
+    await user.click(proponer());
+    await screen.findByText(/^La lista es demasiado larga/);
+    await user.type(list(), "{Backspace}");
+    expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
+  });
+});

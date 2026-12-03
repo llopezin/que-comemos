@@ -1,0 +1,90 @@
+// Named proposals scenarios (one per coverage-matrix row), with fixture cards
+// and profiles. The use-case, route and UI tests share them. Each ticket adds
+// its own scenario below the success one.
+import type { AllergyProfile } from "../../src/shared/allergens";
+import type { ModelOutput, ModelRecipeCard } from "../../src/shared/recipes";
+import { done, output, type Script } from "./fake-ai-client";
+
+// --- Fixture profiles ------------------------------------------------------
+
+export const profiles = {
+  none: [],
+  peanuts: ["peanuts"],
+  milk: ["milk"],
+  lactoseIntolerant: ["lactose_intolerance"],
+  coeliac: ["gluten"],
+} as const satisfies Record<string, AllergyProfile>;
+
+// --- Fixture cards (as the model returns them) -----------------------------
+
+export const cards = {
+  tortilla: {
+    name: "Tortilla de patatas",
+    minutes: 35,
+    servings: 2,
+    ingredients: [
+      { name: "huevos", quantity: "4 unidades", allergens: ["eggs"], have: true },
+      { name: "patatas", quantity: "500 g", allergens: [], have: true },
+      { name: "aceite de oliva", quantity: "100 ml", allergens: [], have: false },
+      { name: "sal", quantity: "1 pizca", allergens: [], have: false },
+    ],
+    steps: [
+      "Pela y corta las patatas en láminas finas.",
+      "Fríelas en el aceite a fuego medio hasta que estén tiernas.",
+      "Bate los huevos, mézclalos con las patatas y cuaja la tortilla por los dos lados.",
+    ],
+  },
+  arrozConTomate: {
+    name: "Arroz con tomate y huevo",
+    minutes: 25,
+    servings: 2,
+    ingredients: [
+      { name: "arroz", quantity: "200 g", allergens: [], have: true },
+      { name: "tomate triturado", quantity: "200 g", allergens: [], have: true },
+      { name: "huevos", quantity: "2 unidades", allergens: ["eggs"], have: true },
+      { name: "ajo", quantity: "1 diente", allergens: [], have: false },
+    ],
+    steps: [
+      "Cuece el arroz en agua con sal durante 18 minutos.",
+      "Sofríe el ajo y añade el tomate 10 minutos.",
+      "Fríe los huevos y sírvelos sobre el arroz con el tomate.",
+    ],
+  },
+  revuelto: {
+    name: "Revuelto de champiñones",
+    minutes: 15,
+    servings: 2,
+    ingredients: [
+      { name: "huevos", quantity: "3 unidades", allergens: ["eggs"], have: true },
+      { name: "champiñones", quantity: "250 g", allergens: [], have: false },
+      { name: "mantequilla", quantity: "15 g", allergens: ["milk"], have: false },
+    ],
+    steps: [
+      "Lamina los champiñones y saltéalos en la mantequilla.",
+      "Añade los huevos batidos y remueve a fuego bajo hasta que cuajen.",
+    ],
+  },
+} satisfies Record<string, ModelRecipeCard>;
+
+// --- Scenarios ---------------------------------------------------------------
+
+export interface ProposalsScenario {
+  ingredients: string;
+  allergies: AllergyProfile;
+  /** One fake AI Client script per expected call. */
+  scripts: readonly Script[];
+}
+
+/** Row 1, success: one call, three valid cards, nothing to discard. */
+export const success = {
+  ingredients: "huevos, patatas, arroz, tomate triturado",
+  allergies: profiles.peanuts,
+  scripts: [
+    [
+      output({
+        cards: [cards.tortilla, cards.arrozConTomate, cards.revuelto],
+      } satisfies ModelOutput),
+      done(),
+    ],
+  ],
+} satisfies ProposalsScenario;

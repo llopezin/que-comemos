@@ -3,18 +3,17 @@
 // adapter (Build spec: Recipe proposals) and the scripted fake in
 // test/support implement it.
 
-// --- Placeholder domain inputs -------------------------------------------
-// PLACEHOLDER: the specs that introduce the Zod schemas for the Ingredient
-// List, the Allergy Profile, the Recipe Card and the Adaptation Chat window
-// replace these types with the inferred ones.
+import type { AllergenId, AllergyProfile } from "../shared/allergens";
+import type { IngredientList } from "../shared/ingredient-list";
+import type { ShownRecipeCard } from "../shared/recipes";
 
-/** PLACEHOLDER: the free-text Ingredient List as typed. */
-export type IngredientList = string;
-/** PLACEHOLDER: the ticked entries (Allergens plus lactose intolerance). */
-export type AllergyProfile = readonly string[];
-/** PLACEHOLDER: a Recipe Card, until its Zod schema exists. */
-export type RecipeCard = unknown;
-/** PLACEHOLDER: the Adaptation Chat messages sent with a turn. */
+export type { AllergyProfile, IngredientList };
+
+// --- Domain inputs -----------------------------------------------------------
+
+/** The Recipe Card an Adaptation starts from: the card as shown. */
+export type RecipeCard = ShownRecipeCard;
+/** PLACEHOLDER: the Adaptation Chat messages sent with a turn. Build spec: Adaptation Chat refines it. */
 export type ChatWindow = readonly unknown[];
 
 export interface ProposeRecipesInput {
@@ -23,7 +22,7 @@ export interface ProposeRecipesInput {
   /** The validation error from the previous call, for the correction retry. */
   correction?: string;
   /** Allergens to avoid on the regeneration after every card was discarded. */
-  avoidAllergens?: AllergyProfile;
+  avoidAllergens?: readonly AllergenId[];
 }
 
 export interface AdaptRecipeInput {
