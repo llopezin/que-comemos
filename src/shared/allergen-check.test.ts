@@ -110,6 +110,24 @@ describe("checkAllergens: the exceptions list", () => {
   });
 });
 
+describe("checkAllergens: longer phrases that override a shorter allergen term", () => {
+  it.each([
+    ["mantequilla de cacahuete", ["peanuts"]],
+    ["crema de cacahuete", ["peanuts"]],
+    ["mantequilla de almendras", ["tree_nuts"]],
+    ["crema de almendras", ["tree_nuts"]],
+    ["bebida de almendras", ["tree_nuts"]],
+    ["harina de garbanzo", []],
+    ["tortilla de trigo", ["gluten"]],
+    ["pastilla de caldo", ["gluten", "celery"]],
+    ["caldo de pescado", ["fish", "celery"]],
+    ["nuez de Brasil", ["tree_nuts"]],
+    ["jamón serrano", []],
+  ] as const)("%s → %j", (name, expected) => {
+    expect(found(name)).toEqual(expected);
+  });
+});
+
 describe("checkAllergens: unrecognised lines", () => {
   it("counts lines that match neither the allergen terms nor the allergen-free list", () => {
     const result = checkAllergens(
