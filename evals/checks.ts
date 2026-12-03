@@ -10,6 +10,7 @@ import {
   modelOutputSchema,
   modelRecipeCardSchema,
   type ModelRecipeCard,
+  type ShownRecipeCard,
 } from "../src/shared/recipes";
 import type { CheckName, EvalCase } from "./cases";
 
@@ -109,7 +110,7 @@ const CHECKS: Readonly<Record<CheckName, (result: RunResult, evalCase: EvalCase)
  * its one card; an outcome with nothing to discard counts `null`.
  */
 export function shown({ outcome }: RunResult): {
-  cardsShown: ModelRecipeCard[];
+  cardsShown: ShownRecipeCard[];
   discarded: number | null;
 } {
   switch (outcome.type) {
@@ -124,7 +125,7 @@ export function shown({ outcome }: RunResult): {
   }
 }
 
-function shownCards(result: RunResult): ModelRecipeCard[] {
+function shownCards(result: RunResult): ShownRecipeCard[] {
   return shown(result).cardsShown;
 }
 
