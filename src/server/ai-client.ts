@@ -3,7 +3,7 @@
 // adapter (Build spec: Recipe proposals) and the scripted fake in
 // test/support implement it.
 
-import type { AllergenId, AllergyProfile } from "../shared/allergens";
+import type { AllergyProfile, ProfileEntryId } from "../shared/allergens";
 import type { IngredientList } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 
@@ -21,8 +21,11 @@ export interface ProposeRecipesInput {
   allergyProfile: AllergyProfile;
   /** The validation error from the previous call, for the correction retry. */
   correction?: string;
-  /** Allergens to avoid on the regeneration after every card was discarded. */
-  avoidAllergens?: readonly AllergenId[];
+  /**
+   * The Allergy Profile entries whose Allergen clashed, to avoid on the
+   * regeneration after every card was discarded.
+   */
+  avoidAllergens?: readonly ProfileEntryId[];
 }
 
 export interface AdaptRecipeInput {

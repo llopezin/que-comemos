@@ -58,3 +58,8 @@ export const allergyProfileSchema = z
   .transform((entries) => [...new Set(entries)]);
 
 export type AllergyProfile = readonly ProfileEntryId[];
+
+/** The Allergen a profile entry checks against: lactose intolerance checks milk. */
+export function entryAllergen(entry: ProfileEntryId): AllergenId {
+  return entry === "lactose_intolerance" ? "milk" : entry;
+}

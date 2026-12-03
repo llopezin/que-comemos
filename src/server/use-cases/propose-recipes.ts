@@ -4,7 +4,12 @@
 import type { Counter, Meter } from "@opentelemetry/api";
 import type { z } from "zod";
 import { checkAllergens } from "../../shared/allergen-check";
-import { ALLERGEN_IDS, type AllergenId, type AllergyProfile } from "../../shared/allergens";
+import {
+  ALLERGEN_IDS,
+  entryAllergen,
+  type AllergenId,
+  type AllergyProfile,
+} from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
 import type { ProposalsErrorKind } from "../../shared/proposals";
 import {
@@ -84,7 +89,10 @@ async function propose(
   if (first.set.cards.length > 0) return calls.finish(shown(first.set));
 
   // Every card was discarded: one regeneration that avoids what clashed.
-  const second = await proposeChecked({ ...base, avoidAllergens: first.set.conflicts });
+  const avoidAllergens = request.allergyProfile.filter((entry) =>
+    first.set.conflicts.includes(entryAllergen(entry)),
+  );
+  const second = await proposeChecked({ ...base, avoidAllergens });
   if (!second.ok) return calls.finish({ type: "error", kind: second.kind });
   if (second.set.cards.length > 0) return calls.finish(shown(second.set));
   return calls.finish({ type: "no_safe_recipes" });

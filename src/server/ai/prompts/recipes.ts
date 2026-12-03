@@ -3,7 +3,11 @@
 //
 // Changing `system`, `render()` or the output schema changes PROMPT_HASH:
 // bump PROMPT_VERSION and record the new hash together (recipes.test.ts).
-import { ALLERGEN_LABELS, PROFILE_ENTRY_LABELS, type AllergenId } from "../../../shared/allergens";
+import {
+  ALLERGEN_LABELS,
+  PROFILE_ENTRY_LABELS,
+  type ProfileEntryId,
+} from "../../../shared/allergens";
 import type { ProposeRecipesInput } from "../../ai-client";
 
 export const PROMPT_NAME = "recipes";
@@ -74,8 +78,18 @@ export function render(input: RecipesPromptInput): string {
   return blocks.join("\n\n");
 }
 
-function previousAttempt(allergens: readonly AllergenId[]): string {
-  const names = allergens.map((id) => ALLERGEN_LABELS[id].toLowerCase()).join(", ");
+/**
+ * Names what to avoid from profile entry ids only, never ingredient text.
+ * Lactose intolerance alone says «lactosa», so lactose-free dairy stays allowed;
+ * with milk in the list too, «leche» already covers it.
+ */
+function previousAttempt(entries: readonly ProfileEntryId[]): string {
+  const names = entries
+    .filter((entry) => entry !== "lactose_intolerance" || !entries.includes("milk"))
+    .map((entry) =>
+      entry === "lactose_intolerance" ? "lactosa" : ALLERGEN_LABELS[entry].toLowerCase(),
+    )
+    .join(", ");
   return `Todas las recetas propuestas contenían: ${names}. No uses ningún ingrediente que los contenga, ni siquiera como traza o en un producto compuesto.`;
 }
 

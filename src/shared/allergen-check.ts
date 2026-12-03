@@ -5,6 +5,7 @@
 import { ALLERGEN_FREE_TERMS, ALLERGEN_TERMS } from "./allergen-dictionary";
 import {
   ALLERGEN_IDS,
+  entryAllergen,
   type AllergenId,
   type AllergyProfile,
   type ProfileEntryId,
@@ -43,10 +44,6 @@ export function checkAllergens(
     conflicts: inOrder(conflicts),
     unrecognised: lines.filter((line) => !line.recognised).length,
   };
-}
-
-function entryAllergen(entry: ProfileEntryId): AllergenId {
-  return entry === "lactose_intolerance" ? "milk" : entry;
 }
 
 /** Whether `allergen` remains on this line after `entry`'s qualifier rule. */
