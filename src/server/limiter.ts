@@ -1,5 +1,6 @@
-// Request limits behind one small interface. The IP floor uses it now; the
-// Stretch spec's per-Person Usage Limit sits beside it behind the same one.
+// Request limits. The IP floor counts requests behind `Limiter`; the
+// per-Person Usage Limit beside it counts dollars (daily-budget.ts).
+import type { DailyBudget } from "./daily-budget";
 import type { Clock } from "./deps";
 
 export type LimitDecision = { allowed: true } | { allowed: false; resetAt: Date };
@@ -12,6 +13,8 @@ export interface Limiter {
 /** The limits a route charges. createApp builds one of each and shares it across routes. */
 export interface RouteLimits {
   ipFloor: Limiter;
+  /** The per-Person Usage Limit, one budget for proposals and chat. */
+  usageLimit: DailyBudget;
 }
 
 export interface TokenBucketOptions {

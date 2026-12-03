@@ -1,11 +1,12 @@
-// The pieces the AI routes share: the body, the IP floor (429), the AI Client
-// (503), and what the Person is told about each AI Client failure.
+// The pieces the AI routes share: the body, the IP floor and the Usage Limit
+// (429), the AI Client (503), and what the Person is told about each AI Client failure.
 import type { Context } from "hono";
 import type { AiUnavailableError, UsageLimitError } from "../../shared/proposals";
 import type { AiClient, AiClientErrorKind } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
 import type { RouteLimits } from "../limiter";
+import { personIdOf } from "../person-cookie";
 
 export const METER_NAME = "quecomemos-api";
 
@@ -33,24 +34,20 @@ export const AI_ERROR_KINDS: Record<
 };
 
 /**
- * After validation, before any stream: takes from the IP floor (429), then
- * builds the AI Client (503 on MissingApiKeyError). Either the client, or the
- * response to send instead.
+ * After validation, before any stream: takes from the IP floor (429 `ip`),
+ * checks the Person's Usage Limit (429 `person`), then builds the AI Client
+ * (503 on MissingApiKeyError). Either the client, or the response to send
+ * instead. A refused request never builds the AI Client.
  */
 export function openAiCall(
   c: Context,
   deps: AppDeps,
-  { ipFloor }: RouteLimits,
+  { ipFloor, usageLimit }: RouteLimits,
 ): { ok: true; aiClient: AiClient } | { ok: false; response: Response } {
   const floor = ipFloor.take(deps.clientIp(c));
-  if (!floor.allowed) {
-    const body: UsageLimitError = {
-      error: "usage_limit",
-      scope: "ip",
-      resetAt: floor.resetAt.toISOString(),
-    };
-    return { ok: false, response: c.json(body, 429) };
-  }
+  if (!floor.allowed) return { ok: false, response: limited(c, "ip", floor.resetAt) };
+  const budget = usageLimit.check(personIdOf(c));
+  if (!budget.allowed) return { ok: false, response: limited(c, "person", budget.resetAt) };
   try {
     return { ok: true, aiClient: deps.aiClientFactory() };
   } catch (error) {
@@ -60,4 +57,9 @@ export function openAiCall(
       response: c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503),
     };
   }
+}
+
+function limited(c: Context, scope: UsageLimitError["scope"], resetAt: Date): Response {
+  const body: UsageLimitError = { error: "usage_limit", scope, resetAt: resetAt.toISOString() };
+  return c.json(body, 429);
 }

@@ -25,7 +25,7 @@ export function proposalsRoute(deps: AppDeps, limits: RouteLimits) {
     const validated = validate(await readJson(c));
     if (!validated.ok) return c.json(validated.error, 400);
 
-    // 2–3. The IP floor (429), then the AI Client (503), before any stream.
+    // 2–3. The IP floor and the Usage Limit (429), then the AI Client (503), before any stream.
     const opened = openAiCall(c, deps, limits);
     if (!opened.ok) return opened.response;
     const { aiClient } = opened;

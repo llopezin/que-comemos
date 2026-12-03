@@ -62,7 +62,10 @@ export const CACHE_MINIMUM_TOKENS: Readonly<Record<string, number>> = {
  */
 export function loadAiConfig(env: Readonly<Record<string, string | undefined>>): AiConfig {
   return {
-    recipesModel: pricedModel("RECIPES_MODEL", modelFromEnv(env.RECIPES_MODEL, "claude-sonnet-5-5")),
+    recipesModel: pricedModel(
+      "RECIPES_MODEL",
+      modelFromEnv(env.RECIPES_MODEL, "claude-sonnet-5-5"),
+    ),
     recipesMaxTokens: 6000,
     recipesEffort: "low",
     adaptationModel: pricedModel(
