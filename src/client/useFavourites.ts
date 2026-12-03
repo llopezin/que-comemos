@@ -1,6 +1,7 @@
-import { createContext, useState } from "react";
+import { createContext } from "react";
 import type { ShownRecipeCard } from "../shared/recipes";
 import { findSaved, type Favourites } from "./favourites";
+import { useStoredState } from "./stored-array";
 import { loadFavourites, saveFavourites } from "./favourites-storage";
 
 export interface FavouritesState {
@@ -12,12 +13,7 @@ export interface FavouritesState {
 
 /** The Person's Favourites, remembered in this browser. */
 export function useFavourites(): FavouritesState {
-  const [items, setItems] = useState<Favourites>(loadFavourites);
-
-  function update(next: Favourites) {
-    setItems(next);
-    saveFavourites(next);
-  }
+  const [items, update] = useStoredState<Favourites>(loadFavourites, saveFavourites);
 
   return {
     items,

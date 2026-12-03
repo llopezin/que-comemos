@@ -1,6 +1,7 @@
-import { createContext, useState } from "react";
+import { createContext } from "react";
 import type { IngredientLine } from "../shared/recipes";
 import { addMissing, type ShoppingList } from "./shopping-list";
+import { useStoredState } from "./stored-array";
 import { loadShoppingList, saveShoppingList } from "./shopping-list-storage";
 
 export interface ShoppingListState {
@@ -14,12 +15,7 @@ export interface ShoppingListState {
 
 /** The Person's shopping list, remembered in this browser. */
 export function useShoppingList(): ShoppingListState {
-  const [items, setItems] = useState<ShoppingList>(loadShoppingList);
-
-  function update(next: ShoppingList) {
-    setItems(next);
-    saveShoppingList(next);
-  }
+  const [items, update] = useStoredState<ShoppingList>(loadShoppingList, saveShoppingList);
 
   return {
     items,
