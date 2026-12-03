@@ -10,20 +10,18 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace";
-import { loadConfig } from "./config";
-import { loadDotEnv } from "./env";
+import { loadProcessConfig } from "./env";
 
 const DEV_METRIC_INTERVAL_MS = 5_000;
 const PROD_METRIC_INTERVAL_MS = 60_000;
 const SHUTDOWN_TIMEOUT_MS = 2_000;
 
-// This preload runs before main.ts, so it loads .env itself.
-loadDotEnv();
-const config = loadConfig({ ...process.env, NODE_ENV: process.env.NODE_ENV });
+// This preload runs before main.ts, so it loads .env and the Config itself.
+const config = loadProcessConfig();
 
 // No collector configured: telemetry is dropped, so the SDK is not started.
 if (config.otlpEndpoint !== undefined) {
-  const base = config.otlpEndpoint.replace(/\/+$/, "");
+  const base = config.otlpEndpoint;
   const metricInterval =
     config.environment === "production" ? PROD_METRIC_INTERVAL_MS : DEV_METRIC_INTERVAL_MS;
 

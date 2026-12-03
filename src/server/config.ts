@@ -7,7 +7,7 @@ export interface Config {
   environment: Environment;
   /** Optional: the server starts and answers health without it. */
   anthropicApiKey: string | undefined;
-  /** Optional: telemetry is dropped when no collector is configured. */
+  /** Optional: telemetry is dropped when no collector is configured. No trailing slash. */
   otlpEndpoint: string | undefined;
   /**
    * Whether GenAI spans may carry prompts and completions. Always false in
@@ -25,7 +25,7 @@ export function loadConfig(env: Env): Config {
     port: parsePort(optional(env.PORT)),
     environment,
     anthropicApiKey: optional(env.ANTHROPIC_API_KEY),
-    otlpEndpoint: optional(env.OTEL_EXPORTER_OTLP_ENDPOINT),
+    otlpEndpoint: optional(env.OTEL_EXPORTER_OTLP_ENDPOINT?.replace(/\/+$/, "")),
     captureContent:
       environment !== "production" &&
       optional(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT)?.toLowerCase() === "true",

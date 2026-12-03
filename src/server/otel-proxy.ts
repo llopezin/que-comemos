@@ -18,7 +18,7 @@ export function otelProxy({ otlpEndpoint, fetch, logger }: OtelProxyDeps) {
   app.post("/v1/traces", async (c) => {
     if (otlpEndpoint === undefined) return c.body(null, 204);
 
-    const url = `${otlpEndpoint.replace(/\/+$/, "")}/v1/traces`;
+    const url = `${otlpEndpoint}/v1/traces`;
     const headers = new Headers();
     const contentType = c.req.header("content-type");
     if (contentType !== undefined) headers.set("content-type", contentType);

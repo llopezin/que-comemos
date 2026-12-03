@@ -57,6 +57,12 @@ describe("loadConfig", () => {
     });
   });
 
+  it("strips trailing slashes from the OTLP endpoint", () => {
+    const config = loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318//" });
+
+    expect(config.otlpEndpoint).toBe("http://collector:4318");
+  });
+
   it("treats empty strings as unset", () => {
     const config = loadConfig({ ANTHROPIC_API_KEY: "", OTEL_EXPORTER_OTLP_ENDPOINT: "" });
 

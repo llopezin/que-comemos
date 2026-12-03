@@ -7,15 +7,10 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { createAiClientFactory } from "./ai-client-factory";
 import { createApp } from "./app";
-import { loadConfig } from "./config";
-import { loadDotEnv } from "./env";
+import { loadProcessConfig } from "./env";
 import { createLogger } from "./logger";
 
-loadDotEnv();
-
-// The server bundle defines NODE_ENV as "production" at build time, so
-// `node dist/server/main.js` always serves the built client.
-const config = loadConfig({ ...process.env, NODE_ENV: process.env.NODE_ENV });
+const config = loadProcessConfig();
 const logger = createLogger();
 
 const app = createApp({
