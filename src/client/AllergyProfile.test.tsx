@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
 import { success } from "../../test/support/scenarios";
+import { PROFILE_KEY } from "./allergy-profile-storage";
 
 function renderWithAi(scripts: readonly Script[] = []) {
   const ai = createFakeAiClient(scripts);
@@ -11,7 +12,8 @@ function renderWithAi(scripts: readonly Script[] = []) {
 }
 
 const profileSection = () => screen.getByRole("region", { name: "Alergias e intolerancias" });
-const entry = (label: string) => within(profileSection()).getByRole("checkbox", { name: label });
+const entry = (label: string) =>
+  within(profileSection()).getByRole<HTMLInputElement>("checkbox", { name: label });
 
 describe("the Allergy Profile", () => {
   it("sends the ticked entries with every proposal, in the fixed order", async () => {
@@ -27,5 +29,35 @@ describe("the Allergy Profile", () => {
     expect(ai.calls).toMatchObject([
       { method: "proposeRecipes", input: { allergyProfile: ["gluten", "peanuts"] } },
     ]);
+  });
+
+  it("survives a re-render from localStorage", async () => {
+    const user = userEvent.setup();
+    const first = renderApp();
+    await user.click(entry("Sésamo"));
+    await user.click(entry("Intolerancia a la lactosa"));
+    first.unmount();
+
+    renderApp();
+
+    expect(entry("Sésamo").checked).toBe(true);
+    expect(entry("Intolerancia a la lactosa").checked).toBe(true);
+    expect(entry("Gluten").checked).toBe(false);
+  });
+
+  it.each([
+    ["not JSON", "{gluten"],
+    ["an unknown entry", JSON.stringify(["gluten", "kiwi"])],
+    ["not a list", JSON.stringify({ gluten: true })],
+  ])("starts empty when the stored profile is %s", async (_, stored) => {
+    localStorage.setItem(PROFILE_KEY, stored);
+    const user = userEvent.setup();
+    const { ai } = renderWithAi(success.scripts);
+
+    expect(entry("Gluten").checked).toBe(false);
+    await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await user.click(screen.getByRole("button", { name: "Proponer" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+    expect(ai.calls).toMatchObject([{ input: { allergyProfile: [] } }]);
   });
 });
