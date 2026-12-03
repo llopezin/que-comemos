@@ -1,6 +1,5 @@
-import type { ShownRecipeCard } from "../shared/recipes";
 import type { ProposalsOutcome } from "./api";
-import { MiniCard } from "./MiniCard";
+import { ProposalBrowser } from "./ProposalBrowser";
 import type { ProposalsState } from "./useProposals";
 
 /** The main area's proposals: what the last request ended in. */
@@ -28,7 +27,7 @@ function Outcome({ outcome, onEditList }: { outcome: ProposalsOutcome; onEditLis
       return (
         <>
           {outcome.discarded > 0 && <DiscardNotice discarded={outcome.discarded} />}
-          <ProposalGrid cards={outcome.cards} />
+          <ProposalBrowser cards={outcome.cards} />
         </>
       );
     case "no_safe_recipes":
@@ -45,18 +44,6 @@ function Outcome({ outcome, onEditList }: { outcome: ProposalsOutcome; onEditLis
     case "network":
       return null;
   }
-}
-
-function ProposalGrid({ cards }: { cards: readonly ShownRecipeCard[] }) {
-  return (
-    <ul className="proposal-grid" aria-label="Propuestas">
-      {cards.map((card, index) => (
-        <li key={`${String(index)}-${card.name}`}>
-          <MiniCard card={card} />
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 /** The discreet line saying how many cards the Allergen Check dropped. */
