@@ -90,12 +90,14 @@ interface Adapter {
   instruments: GenAiInstruments;
 }
 
-type Repair = "initial" | "correction" | "regeneration";
+/** The attempt kind, derived from the input. A regeneration's correction call keeps its own label. */
+type Repair = "initial" | "correction" | "regeneration" | "regeneration_correction";
 
 function repairOf(input: ProposeRecipesInput): Repair {
-  if (input.correction !== undefined) return "correction";
-  if (input.avoidAllergens !== undefined && input.avoidAllergens.length > 0) return "regeneration";
-  return "initial";
+  const regeneration = input.avoidAllergens !== undefined && input.avoidAllergens.length > 0;
+  if (input.correction !== undefined)
+    return regeneration ? "regeneration_correction" : "correction";
+  return regeneration ? "regeneration" : "initial";
 }
 
 /** What one attempt read from the stream. */

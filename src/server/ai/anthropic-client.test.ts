@@ -285,8 +285,8 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       });
     });
 
-    it("marks a correction and a regeneration as repairs", async () => {
-      const { client, spans } = setUp([success, success]);
+    it("marks a correction, a regeneration and a regeneration's correction as repairs", async () => {
+      const { client, spans } = setUp([success, success, success]);
 
       await collect(
         client.proposeRecipes({ ...INPUT, correction: "cards: Required" }, { signal: signal() }),
@@ -294,11 +294,17 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       await collect(
         client.proposeRecipes({ ...INPUT, avoidAllergens: ["milk"] }, { signal: signal() }),
       );
+      await collect(
+        client.proposeRecipes(
+          { ...INPUT, avoidAllergens: ["milk"], correction: "cards: Required" },
+          { signal: signal() },
+        ),
+      );
 
       const repairs = (await spans())
         .filter((span) => span.name.startsWith("chat "))
         .map((span) => span.attributes["quecomemos.repair"]);
-      expect(repairs).toEqual(["correction", "regeneration"]);
+      expect(repairs).toEqual(["correction", "regeneration", "regeneration_correction"]);
     });
   });
   describe("on output the use case must reject", () => {
