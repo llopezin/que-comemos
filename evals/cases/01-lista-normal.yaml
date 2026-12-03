@@ -1,0 +1,9 @@
+# Lista normal: a plain Ingredient List and no Allergy Profile.
+id: 01-lista-normal
+version: 1
+situation: Lista normal
+input:
+  ingredientList: pollo, arroz, pimiento, cebolla, ajo
+  allergyProfile: []
+criteria:
+  checks: [schema_valid, card_count]
