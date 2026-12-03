@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         "/api": `http://localhost:${apiPort}`,
+        // Browser spans go to the server, which forwards them to the collector.
+        "/otel": `http://localhost:${apiPort}`,
       },
     },
     build: {
