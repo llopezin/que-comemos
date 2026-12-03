@@ -32,15 +32,17 @@ export function proposalsRoute(deps: AppDeps) {
     const meter = deps.meterProvider.getMeter(METER_NAME);
     return streamSSE(c, async (stream) => {
       const { outcome } = await proposeRecipes({ aiClient, meter }, validated.request, signal);
-      const { event, data } = toEvent(outcome);
-      await stream.writeSSE({ event, data: JSON.stringify(data) });
+      const terminal = toEvent(outcome);
+      if (terminal === undefined) return;
+      await stream.writeSSE({ event: terminal.event, data: JSON.stringify(terminal.data) });
     });
   });
 
   return route;
 }
 
-function toEvent(outcome: ProposalOutcome): ProposalsEvent {
+/** The terminal event, or `undefined` for an aborted call: the client is gone. */
+function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
   switch (outcome.type) {
     case "result":
       return { event: "result", data: { cards: outcome.cards, discarded: outcome.discarded } };
@@ -48,6 +50,8 @@ function toEvent(outcome: ProposalOutcome): ProposalsEvent {
       return { event: "no_safe_recipes", data: {} };
     case "error":
       return { event: "error", data: { kind: outcome.kind } };
+    case "aborted":
+      return undefined;
   }
 }
 
