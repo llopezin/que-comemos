@@ -1,8 +1,8 @@
-// The JSON schema sent as `output_config.format`, derived from the model
+// The JSON schemas sent to the API (`output_config.format`, strict tool input), derived from the model
 // output Zod schema. Structured outputs can't express length or numeric
 // bounds, so they are stripped here; Zod still enforces them in the use case.
 import { z } from "zod";
-import { modelOutputSchema } from "../../shared/recipes";
+import { modelOutputSchema, modelRecipeCardSchema } from "../../shared/recipes";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -34,4 +34,9 @@ function toWireSchema(node: unknown): unknown {
 /** The recipes route's structured-output schema: cards array unbounded. */
 export const RECIPES_OUTPUT_SCHEMA = toWireSchema(
   z.toJSONSchema(modelOutputSchema, { io: "input" }),
+) as JsonSchema;
+
+/** The `update_recipe` tool's strict input schema: one model Recipe Card, no union. */
+export const UPDATE_RECIPE_INPUT_SCHEMA = toWireSchema(
+  z.toJSONSchema(modelRecipeCardSchema, { io: "input" }),
 ) as JsonSchema;
