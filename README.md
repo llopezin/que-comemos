@@ -62,7 +62,7 @@ Grafana está en http://localhost:3000 (sin usuario ni contraseña).
 
 El navegador envía sus spans a `/otel/v1/traces` en su propio origen, y el servidor los reenvía al colector. Los spans tardan unos segundos en aparecer.
 
-Los logs del servidor son líneas JSON en la salida estándar y llevan `trace_id` y `span_id`, así que puedes buscar la traza de cualquier línea. Las métricas están en la fuente de datos **Prometheus**, y los logs en **Loki**.
+Los logs del servidor son líneas JSON en la salida estándar y llevan `trace_id` y `span_id`, así que puedes buscar la traza de cualquier línea. Solo los llevan si `OTEL_EXPORTER_OTLP_ENDPOINT` tiene valor: sin él, el SDK de OpenTelemetry no arranca. Las métricas están en la fuente de datos **Prometheus**, y los logs en **Loki**.
 
 Con Docker en marcha, `pnpm trace:check` comprueba esto de forma automática: compila la app, arranca el servidor y busca en Tempo una traza con el span del navegador y el del servidor. No forma parte de `pnpm test`.
 
