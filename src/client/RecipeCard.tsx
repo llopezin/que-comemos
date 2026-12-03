@@ -18,6 +18,10 @@ export interface RecipeCardProps {
   onAddMissing?: ((missing: Line[]) => void) | undefined;
   /** The «Te falta» lines of this card were just added. */
   added?: boolean;
+  /** «☆ Guardar» / «★ Guardada». */
+  onToggleSaved?: (() => void) | undefined;
+  /** This exact card is a Favourite. */
+  saved?: boolean;
 }
 
 /** The full Recipe Card: Have / Missing columns, numbered steps, allergens and the disclaimer. */
@@ -27,6 +31,8 @@ export function RecipeCard({
   pending = false,
   onAddMissing,
   added = false,
+  onToggleSaved,
+  saved = false,
 }: RecipeCardProps) {
   const { have, missing } = splitHaveMissing(card.ingredients);
   const stepsId = useId();
@@ -65,17 +71,24 @@ export function RecipeCard({
           isChanged={lineChanged}
         />
       </div>
-      {onAddMissing !== undefined && (
+      {(onAddMissing !== undefined || onToggleSaved !== undefined) && (
         <div className="recipe-card-actions">
-          <button
-            type="button"
-            disabled={missing.length === 0}
-            onClick={() => {
-              onAddMissing(missing);
-            }}
-          >
-            🛒 Añadir lo que falta a la lista
-          </button>
+          {onToggleSaved !== undefined && (
+            <button type="button" aria-pressed={saved} onClick={onToggleSaved}>
+              {saved ? "★ Guardada" : "☆ Guardar"}
+            </button>
+          )}
+          {onAddMissing !== undefined && (
+            <button
+              type="button"
+              disabled={missing.length === 0}
+              onClick={() => {
+                onAddMissing(missing);
+              }}
+            >
+              🛒 Añadir lo que falta a la lista
+            </button>
+          )}
           {added && (
             <span role="status" className="recipe-card-added">
               Añadido a la lista

@@ -6,16 +6,18 @@ import { AllergyPrompt } from "./AllergyPrompt";
 import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
+import { FavouritesPanel } from "./FavouritesPanel";
 import { PanelChip } from "./PanelChip";
 import { ProposalsView } from "./ProposalsView";
 import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
 import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
+import { FavouritesContext, useFavourites } from "./useFavourites";
 import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
 
 /** The side panel open beside the main area, if any: one at a time. */
-type SidePanel = "shopping";
+type SidePanel = "shopping" | "favourites";
 
 export interface AppProps {
   api: Api;
@@ -44,6 +46,8 @@ export function App({ api }: AppProps) {
   const profileSection = useRef<HTMLElement>(null);
   const shoppingList = useShoppingList();
   const shoppingListId = useId();
+  const favourites = useFavourites();
+  const favouritesId = useId();
   const [openPanel, setOpenPanel] = useState<SidePanel>();
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
@@ -128,6 +132,14 @@ export function App({ api }: AppProps) {
             togglePanel("shopping");
           }}
         />
+        <PanelChip
+          label={`☆ Favoritas (${String(favourites.items.length)})`}
+          controls={favouritesId}
+          open={openPanel === "favourites"}
+          onToggle={() => {
+            togglePanel("favourites");
+          }}
+        />
       </header>
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
@@ -199,18 +211,20 @@ export function App({ api }: AppProps) {
         )}
         <UsageLimitContext value={usageLimit}>
           <AddToShoppingListContext value={shoppingList.add}>
-            <ProposalsView
-              state={proposals.state}
-              onStop={() => {
-                proposals.stop();
-              }}
-              onRetry={propose}
-              onEditList={() => {
-                listField.current?.focus();
-              }}
-              api={api}
-              allergies={allergies}
-            />
+            <FavouritesContext value={favourites}>
+              <ProposalsView
+                state={proposals.state}
+                onStop={() => {
+                  proposals.stop();
+                }}
+                onRetry={propose}
+                onEditList={() => {
+                  listField.current?.focus();
+                }}
+                api={api}
+                allergies={allergies}
+              />
+            </FavouritesContext>
           </AddToShoppingListContext>
         </UsageLimitContext>
       </main>
@@ -218,6 +232,14 @@ export function App({ api }: AppProps) {
         id={shoppingListId}
         open={openPanel === "shopping"}
         list={shoppingList}
+        onClose={() => {
+          setOpenPanel(undefined);
+        }}
+      />
+      <FavouritesPanel
+        id={favouritesId}
+        open={openPanel === "favourites"}
+        favourites={favourites}
         onClose={() => {
           setOpenPanel(undefined);
         }}
