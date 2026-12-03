@@ -12,8 +12,7 @@ function renderWithAi(scripts: readonly Script[] = []) {
 }
 
 const profileSection = () => screen.getByRole("region", { name: "Alergias e intolerancias" });
-const chip = () =>
-  within(screen.getByRole("banner")).getByRole("button", { name: /alergias/i });
+const chip = () => within(screen.getByRole("banner")).getByRole("button", { name: /alergias/i });
 const entry = (label: string) =>
   within(profileSection()).getByRole<HTMLInputElement>("checkbox", { name: label });
 
@@ -90,5 +89,69 @@ describe("the Allergy Profile", () => {
     await user.click(chip());
     expect(chip().getAttribute("aria-expanded")).toBe("false");
     expect(profileSection().className).not.toContain("drawer-open");
+  });
+});
+
+describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
+  const prompt = () => screen.queryByRole("region", { name: "¿Tienes alguna alergia?" });
+
+  it("appears before the first proposal and, once skipped, never again", async () => {
+    const user = userEvent.setup();
+    const first = renderApp();
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+
+    await user.click(within(shown).getByRole("button", { name: "Ahora no" }));
+    expect(prompt()).toBeNull();
+    first.unmount();
+
+    renderApp();
+    expect(prompt()).toBeNull();
+  });
+
+  it("answering yes opens the profile and is remembered", async () => {
+    const user = userEvent.setup();
+    const first = renderApp();
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+
+    await user.click(within(shown).getByRole("button", { name: "Sí, marcarlas" }));
+    expect(prompt()).toBeNull();
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(entry("Gluten"));
+    first.unmount();
+
+    renderApp();
+    expect(prompt()).toBeNull();
+  });
+
+  it("answering no is remembered", async () => {
+    const user = userEvent.setup();
+    const first = renderApp();
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+
+    await user.click(within(shown).getByRole("button", { name: "No tengo" }));
+    expect(prompt()).toBeNull();
+    first.unmount();
+
+    renderApp();
+    expect(prompt()).toBeNull();
+  });
+
+  it("doesn't hold up Proponer, and goes away once a proposal is sent", async () => {
+    const user = userEvent.setup();
+    const { ai, unmount } = renderWithAi(success.scripts);
+    expect(prompt()).not.toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await user.click(screen.getByRole("button", { name: "Proponer" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(ai.calls).toHaveLength(1);
+    expect(prompt()).toBeNull();
+    unmount();
+    renderApp();
+    expect(prompt()).toBeNull();
   });
 });

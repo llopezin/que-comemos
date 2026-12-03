@@ -5,7 +5,7 @@ import { loadProfile, saveProfile } from "./allergy-profile-storage";
 export interface AllergyProfileState {
   /** The ticked entries, always in the fixed `PROFILE_ENTRY_IDS` order. */
   profile: AllergyProfile;
-  toggle(entry: ProfileEntryId): void;
+  toggle: (entry: ProfileEntryId) => void;
 }
 
 /** The Person's Allergy Profile, remembered in this browser. */

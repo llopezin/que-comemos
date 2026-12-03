@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
 import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
 import { AllergyProfileChip } from "./AllergyProfileChip";
+import { AllergyPrompt } from "./AllergyPrompt";
+import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
 import { ProposalsView } from "./ProposalsView";
@@ -24,6 +26,21 @@ export function App({ api }: AppProps) {
   const allergies = allergyProfile.profile;
   const profileSectionId = useId();
   const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [allergyPromptShown, setAllergyPromptShown] = useState(() => !isPromptDone());
+  const profileSection = useRef<HTMLElement>(null);
+  /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
+  const focusProfileOnOpen = useRef(false);
+
+  useEffect(() => {
+    if (!profileDrawerOpen || !focusProfileOnOpen.current) return;
+    focusProfileOnOpen.current = false;
+    profileSection.current?.querySelector("input")?.focus();
+  }, [profileDrawerOpen]);
+
+  function closeAllergyPrompt() {
+    markPromptDone();
+    setAllergyPromptShown(false);
+  }
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -32,6 +49,7 @@ export function App({ api }: AppProps) {
     }
     setEmptyListTried(false);
     setSentIngredients(ingredients);
+    if (allergyPromptShown) closeAllergyPrompt();
     proposals.propose({ ingredients, allergies });
   }
 
@@ -68,6 +86,7 @@ export function App({ api }: AppProps) {
           />
         </section>
         <section
+          ref={profileSection}
           id={profileSectionId}
           aria-labelledby="allergy-profile-heading"
           className={profileDrawerOpen ? "allergy-drawer drawer-open" : "allergy-drawer"}
@@ -96,6 +115,16 @@ export function App({ api }: AppProps) {
           <p role="alert" className="server-unreachable">
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
+        )}
+        {allergyPromptShown && (
+          <AllergyPrompt
+            onYes={() => {
+              closeAllergyPrompt();
+              focusProfileOnOpen.current = true;
+              setProfileDrawerOpen(true);
+            }}
+            onDismiss={closeAllergyPrompt}
+          />
         )}
         <ProposalsView state={proposals.state} />
       </main>
