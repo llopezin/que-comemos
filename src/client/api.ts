@@ -1,15 +1,54 @@
 // The one module every server call goes through. It takes `fetch` so tests
 // can route calls into the in-process server (see test/support/render-app).
 import { SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
+import type { ProfileEntryId } from "../shared/allergens";
+import {
+  PROPOSALS_PATH,
+  proposalsEventSchema,
+  validationErrorSchema,
+  type ProposalsErrorKind,
+  type ProposalsEvent,
+  type ValidationError,
+} from "../shared/proposals";
+import type { ShownRecipeCard } from "../shared/recipes";
 import { WEB_SERVICE_NAME } from "../shared/telemetry";
+import { readSseFrames } from "./sse";
 
 export type Fetch = typeof globalThis.fetch;
 
 export type HealthStatus = "ok" | "unreachable";
 
+export interface ProposalsInput {
+  ingredients: string;
+  allergies: readonly ProfileEntryId[];
+}
+
+/** Everything a proposals call can end in. Never thrown: every case is a value. */
+export type ProposalsOutcome =
+  /** The terminal `result` event. */
+  | { type: "result"; cards: ShownRecipeCard[]; discarded: number }
+  /** The terminal `no_safe_recipes` event. */
+  | { type: "no_safe_recipes" }
+  /** The terminal `error` event. */
+  | { type: "error"; kind: ProposalsErrorKind }
+  /** Our 400. */
+  | { type: "validation"; error: ValidationError }
+  /** Our 429: Proponer waits until `resetAt`. */
+  | { type: "usage_limit"; resetAt: string }
+  /** 503: the server can't reach Claude at all. */
+  | { type: "unavailable" }
+  /** The stream closed with no terminal event, or the server failed without SSE. */
+  | { type: "cut" }
+  /** The request never reached the server. */
+  | { type: "network" }
+  /** The caller's signal aborted it (Detener). */
+  | { type: "aborted" };
+
 export interface Api {
   /** GET /api/health. Never throws: a network error or a non-200 is "unreachable". */
   checkHealth(): Promise<HealthStatus>;
+  /** POST /api/proposals, read as SSE. Never throws. */
+  proposeRecipes(input: ProposalsInput, signal: AbortSignal): Promise<ProposalsOutcome>;
 }
 
 /** The browser's tracer. A no-op until `initTelemetry()` registers a provider. */
@@ -40,5 +79,81 @@ export function createApi(fetch: Fetch = browserFetch, tracer: Tracer = webTrace
         return status;
       });
     },
+
+    proposeRecipes(input, signal) {
+      return tracer.startActiveSpan("ui.proposals", async (span) => {
+        // Started synchronously inside the span, as in checkHealth.
+        const response = fetch(PROPOSALS_PATH, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(input),
+          signal,
+        });
+        const outcome = await readProposals(response, signal);
+        if (outcome.type !== "result" && outcome.type !== "aborted") {
+          span.setStatus({ code: SpanStatusCode.ERROR });
+        }
+        span.end();
+        return outcome;
+      });
+    },
   };
+}
+
+async function readProposals(
+  pending: Promise<Response>,
+  signal: AbortSignal,
+): Promise<ProposalsOutcome> {
+  let response: Response;
+  try {
+    response = await pending;
+  } catch {
+    return signal.aborted ? { type: "aborted" } : { type: "network" };
+  }
+
+  if (response.status === 400) {
+    const error = validationErrorSchema.safeParse(await readJson(response));
+    if (error.success) return { type: "validation", error: error.data };
+  }
+  if (response.status !== 200 || response.body === null) return { type: "cut" };
+
+  try {
+    for await (const frame of readSseFrames(response.body)) {
+      const event = proposalsEventSchema.safeParse({
+        event: frame.event,
+        data: parseJson(frame.data),
+      });
+      if (event.success) return toOutcome(event.data);
+    }
+  } catch {
+    if (signal.aborted) return { type: "aborted" };
+  }
+  return signal.aborted ? { type: "aborted" } : { type: "cut" };
+}
+
+function toOutcome(event: ProposalsEvent): ProposalsOutcome {
+  switch (event.event) {
+    case "result":
+      return { type: "result", cards: event.data.cards, discarded: event.data.discarded };
+    case "no_safe_recipes":
+      return { type: "no_safe_recipes" };
+    case "error":
+      return { type: "error", kind: event.data.kind };
+  }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
