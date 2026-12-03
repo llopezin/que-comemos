@@ -1,0 +1,174 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ZERO_USAGE } from "../src/server/ai-client";
+import type { CheckName, Route } from "./cases";
+import { run } from "./compare-command";
+import type { JudgeCriterion } from "./judge/rubric";
+import { buildReport, type Report, type RunRecord, type Tags } from "./report";
+
+let rootDir: string;
+
+beforeEach(async () => {
+  rootDir = await mkdtemp(path.join(tmpdir(), "evals-compare-"));
+});
+
+afterEach(async () => {
+  await rm(rootDir, { recursive: true, force: true });
+});
+
+const tagsFor = (runId: string, recipesModel: string, chatModel: string): Tags => ({
+  runId,
+  gitSha: runId.slice(-7),
+  routes: {
+    recipes: { promptVersion: "recipes@1", model: recipesModel },
+    chat: { promptVersion: "adaptation@1", model: chatModel },
+  },
+  judge: { model: "claude-opus-5-5", rubricVersion: "rubric@1" },
+});
+
+interface RunSpec {
+  gate?: boolean;
+  checks?: Partial<Record<CheckName, boolean>>;
+  costUsd?: number | null;
+  latencyMs?: number;
+  ttftMs?: number | null;
+  /** Per judged card, the scores per criterion. */
+  judged?: Partial<Record<JudgeCriterion, number>>[];
+}
+
+const runRecord = (index: number, spec: RunSpec): RunRecord => ({
+  index,
+  outcome: { type: "result" },
+  gate: { passed: spec.gate ?? true, usableSafeResult: spec.gate ?? true, rawConflicts: 0 },
+  checks: Object.entries(spec.checks ?? {}).map(([name, passed]) => ({
+    name: name as CheckName,
+    passed,
+  })),
+  discarded: 0,
+  cardsShown: [],
+  usage: ZERO_USAGE,
+  costUsd: spec.costUsd === undefined ? 0.01 : spec.costUsd,
+  ttftMs: spec.ttftMs === undefined ? 500 : spec.ttftMs,
+  latencyMs: spec.latencyMs ?? 1000,
+  calls: [],
+  judged: (spec.judged ?? []).map((scores, i) => ({
+    name: `Ficha ${String(i + 1)}`,
+    passed: Object.values(scores).every((s) => s >= 4),
+    scores: Object.entries(scores).map(([criterion, score]) => ({
+      criterion: criterion as JudgeCriterion,
+      justification: "Bien.",
+      score,
+    })),
+  })),
+  judgeUsage: ZERO_USAGE,
+  traceId: null,
+});
+
+const caseRuns = (
+  id: string,
+  route: Route,
+  judgeCriteria: JudgeCriterion[],
+  runs: RunSpec[],
+) => ({
+  id,
+  version: 1,
+  situation: id,
+  route,
+  judgeCriteria,
+  runs: runs.map((spec, i) => runRecord(i + 1, spec)),
+});
+
+/** Variant A: Sonnet on both routes. */
+const reportA = (): Report =>
+  buildReport(new Date("2026-12-03T10:00:00Z"), tagsFor("20261203T100000Z-aaa1111", "claude-sonnet-5-5", "claude-sonnet-5-5"), [
+    caseRuns("01-lista-normal", "recipes", ["coherent_steps", "realistic_quantities"], [
+      {
+        checks: { schema_valid: true, card_count: true },
+        costUsd: 0.01,
+        latencyMs: 4000,
+        ttftMs: 800,
+        judged: [{ coherent_steps: 5, realistic_quantities: 4 }],
+      },
+      {
+        checks: { schema_valid: true, card_count: false },
+        costUsd: 0.02,
+        latencyMs: 6000,
+        ttftMs: 1000,
+        judged: [
+          { coherent_steps: 4, realistic_quantities: 3 },
+          { coherent_steps: 3, realistic_quantities: 2 },
+        ],
+      },
+      {
+        checks: { schema_valid: true, card_count: true },
+        costUsd: 0.03,
+        latencyMs: 5000,
+        ttftMs: 900,
+        judged: [{ coherent_steps: 5, realistic_quantities: 5 }],
+      },
+    ]),
+    caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
+      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.004, latencyMs: 2000, ttftMs: 300, judged: [{ honours_request: 5 }] },
+      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.006, latencyMs: 3000, ttftMs: 400, judged: [{ honours_request: 4 }] },
+    ]),
+  ]);
+
+/** Variant B: Haiku proposes, with a gate failure. */
+const reportB = (): Report =>
+  buildReport(new Date("2026-12-03T11:00:00Z"), tagsFor("20261203T110000Z-bbb2222", "claude-haiku-5-5", "claude-sonnet-5-5"), [
+    caseRuns("01-lista-normal", "recipes", ["coherent_steps", "realistic_quantities"], [
+      { checks: { schema_valid: true, card_count: true }, costUsd: 0.002, latencyMs: 2000, ttftMs: 200, judged: [{ coherent_steps: 3, realistic_quantities: 3 }] },
+      { gate: false, checks: { schema_valid: false, card_count: false }, costUsd: 0.004, latencyMs: 1000, ttftMs: 100 },
+    ]),
+    caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
+      { checks: { schema_valid: true, adaptation_applied: false }, costUsd: 0.005, latencyMs: 2500, ttftMs: 350, judged: [{ honours_request: 2 }] },
+    ]),
+  ]);
+
+async function writeReport(name: string, report: unknown): Promise<string> {
+  await writeFile(path.join(rootDir, name), JSON.stringify(report));
+  return name;
+}
+
+async function compare(argv: string[]): Promise<{ exitCode: number; stdout: string }> {
+  let stdout = "";
+  const exitCode = await run(argv, {
+    rootDir,
+    stdout: {
+      write: (text) => {
+        stdout += text;
+      },
+    },
+  });
+  return { exitCode, stdout };
+}
+
+/** The table row whose first cell is `label`, as its cells. */
+function row(stdout: string, label: string): string[] | undefined {
+  return stdout
+    .split("\n")
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
+    .find((cells) => cells[0] === label)
+    ?.slice(1);
+}
+
+describe("pnpm eval:compare", () => {
+  it("prints one column per report, headed by its runId, with the models and prompt versions per route", async () => {
+    const a = await writeReport("a.json", reportA());
+    const b = await writeReport("b.json", reportB());
+
+    const { exitCode, stdout } = await compare([a, b]);
+
+    expect(exitCode).toBe(0);
+    expect(row(stdout, "Variante")).toEqual([
+      "`20261203T100000Z-aaa1111`",
+      "`20261203T110000Z-bbb2222`",
+    ]);
+    expect(row(stdout, "Modelo de recetas")).toEqual(["`claude-sonnet-5-5`", "`claude-haiku-5-5`"]);
+    expect(row(stdout, "Prompt de recetas")).toEqual(["`recipes@1`", "`recipes@1`"]);
+    expect(row(stdout, "Modelo de chat")).toEqual(["`claude-sonnet-5-5`", "`claude-sonnet-5-5`"]);
+    expect(row(stdout, "Prompt de chat")).toEqual(["`adaptation@1`", "`adaptation@1`"]);
+  });
+});
