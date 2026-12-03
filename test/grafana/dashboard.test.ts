@@ -93,4 +93,15 @@ describe("the Grafana dashboard", () => {
       }
     }
   });
+
+  it("counts only Allergen discards as discarded recipes", () => {
+    const panel = dashboard.panels.find((p) => p.title === "Recetas descartadas");
+    const metrics = (panel?.targets ?? []).flatMap((target) =>
+      [...target.expr.matchAll(/\bquecomemos_\w+(?=[[{])/g)].map((m) => m[0]),
+    );
+    expect(metrics.sort()).toEqual([
+      "quecomemos_adaptation_allergen_rejections_total",
+      "quecomemos_recipe_allergen_rejections_total",
+    ]);
+  });
 });

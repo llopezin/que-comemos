@@ -452,15 +452,6 @@
           "expr": "sum(increase(quecomemos_adaptation_allergen_rejections_total[$__rate_interval]))",
           "legendFormat": "adaptaciones (alérgenos)",
           "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(quecomemos_adaptation_not_applied_total[$__rate_interval]))",
-          "legendFormat": "adaptaciones no aplicadas",
-          "refId": "C"
         }
       ]
     }
