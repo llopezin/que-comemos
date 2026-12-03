@@ -5,7 +5,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { createNoopMeter } from "@opentelemetry/api";
+import {
+  createNoopMeter,
+  isSpanContextValid,
+  SpanStatusCode,
+  type TracerProvider,
+} from "@opentelemetry/api";
 import type { AiClient } from "../src/server/ai-client";
 import { loadAiConfig } from "../src/server/ai/config";
 import { estimateCost } from "../src/server/ai/cost";
@@ -48,6 +53,11 @@ export interface EvalDeps {
   /** The short git sha, for the `runId` and the tags. */
   gitSha: string;
   stdout: { write(text: string): void };
+  /**
+   * Makes each case run's `eval.case_run` root span. The AI Client and the judge
+   * get theirs from the same provider, so their spans nest under it.
+   */
+  tracerProvider: TracerProvider;
   env: Readonly<Record<string, string | undefined>>;
 }
 
@@ -58,6 +68,7 @@ export const EXIT_GATE_FAILED = 1;
 export const EXIT_USAGE = 2;
 
 const DEFAULT_RUNS = 3;
+const TRACER_SCOPE = "quecomemos-evals";
 const CONCURRENCY = 3;
 
 export async function run(argv: readonly string[], deps: EvalDeps): Promise<number> {
@@ -121,7 +132,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     Array.from({ length: flags.runs }, (_, i) => ({ evalCase, index: i + 1 })),
   );
   const records = await pool(jobs, CONCURRENCY, ({ evalCase, index }) =>
-    runCase(evalCase, index, models, deps),
+    tracedRunCase(evalCase, index, runId, models, deps),
   );
 
   const report = buildReport(
@@ -193,6 +204,46 @@ function judgeContext({ input }: EvalCase): JudgeContext {
 }
 
 /**
+ * One case run inside its active `eval.case_run` root span. The span carries
+ * ids only, never content: no Ingredient List, cards or profile.
+ */
+function tracedRunCase(
+  evalCase: EvalCase,
+  index: number,
+  runId: string,
+  models: RouteModels,
+  deps: EvalDeps,
+): Promise<RunRecord> {
+  const tracer = deps.tracerProvider.getTracer(TRACER_SCOPE);
+  return tracer.startActiveSpan(
+    "eval.case_run",
+    {
+      // A root per run, even if the caller has a span active.
+      root: true,
+      attributes: {
+        "quecomemos.eval.run_id": runId,
+        "quecomemos.eval.case_id": evalCase.id,
+        "quecomemos.eval.case_version": evalCase.version,
+        "quecomemos.eval.run_index": index,
+      },
+    },
+    async (span) => {
+      try {
+        const spanContext = span.spanContext();
+        // No SDK (no OTLP endpoint): the span is a no-op and there is no trace to open.
+        const traceId = isSpanContextValid(spanContext) ? spanContext.traceId : null;
+        return { ...(await runCase(evalCase, index, models, deps)), traceId };
+      } catch (error) {
+        span.setStatus({ code: SpanStatusCode.ERROR });
+        throw error;
+      } finally {
+        span.end();
+      }
+    },
+  );
+}
+
+/**
  * One case run: the case's use case through a timed AI Client, then the
  * checks and the gate. Recipe cases propose; the Adaptation case adapts its
  * seed card in one turn, with an empty window.
@@ -202,7 +253,7 @@ async function runCase(
   index: number,
   models: RouteModels,
   deps: EvalDeps,
-): Promise<RunRecord> {
+): Promise<Omit<RunRecord, "traceId">> {
   const timed = timeAiClient(deps.aiClientFor(models), deps.clock);
   // The evals don't export the app's counters.
   const useCaseDeps = { aiClient: timed.client, meter: createNoopMeter() };

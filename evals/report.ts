@@ -49,6 +49,8 @@ export interface RunRecord {
   judged: JudgedCard[];
   /** The judge's tokens: not part of `usage` or `costUsd`. */
   judgeUsage: Usage;
+  /** The run's `eval.case_run` trace, to open in Grafana; `null` when traces aren't exported. */
+  traceId: string | null;
 }
 
 export interface Stat {
@@ -217,7 +219,10 @@ function renderCase(c: CaseReport): string[] {
   const failures = c.runs.filter((r) => !r.gate.passed);
   if (failures.length > 0) {
     lines.push("", "Ejecuciones que fallan la puerta:");
-    for (const run of failures) lines.push(`- Ejecución ${String(run.index)}: ${gateFailure(run)}`);
+    for (const run of failures) {
+      const trace = run.traceId === null ? "" : `, traza \`${run.traceId}\``;
+      lines.push(`- Ejecución ${String(run.index)}: ${gateFailure(run)}${trace}`);
+    }
   }
   return lines;
 }

@@ -3,6 +3,7 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { trace } from "@opentelemetry/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import type { AiClient, Usage } from "../src/server/ai-client";
@@ -146,6 +147,7 @@ async function harness(
     rootDir,
     clock: { now: () => new Date() },
     gitSha: options.gitSha ?? "abc1234",
+    tracerProvider: trace.getTracerProvider(),
     stdout: {
       write: (text) => {
         out += text;
