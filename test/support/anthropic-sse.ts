@@ -127,5 +127,5 @@ export function createFakeAnthropicFetch(
     return Promise.resolve(next());
   };
 
-  return { fetch: fetch as typeof globalThis.fetch, requests };
+  return { fetch, requests };
 }

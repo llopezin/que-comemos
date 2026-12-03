@@ -252,7 +252,7 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
       span.setAttribute(ATTR.errorType, failure.kind);
       span.setStatus({
         code: SpanStatusCode.ERROR,
-        description: `attempt failed: ${failure.kind}`,
+        message: `attempt failed: ${failure.kind}`,
       });
     }
     throw failure;
@@ -277,7 +277,7 @@ function endChatWithError(
     chat.setAttribute("quecomemos.cancel.reason", "client_disconnect");
   } else {
     chat.setAttribute(ATTR.errorType, kind);
-    chat.setStatus({ code: SpanStatusCode.ERROR, description: `AI Client call failed: ${kind}` });
+    chat.setStatus({ code: SpanStatusCode.ERROR, message: `AI Client call failed: ${kind}` });
     const seconds = (adapter.clock.now().getTime() - startedAt) / 1000;
     adapter.instruments.recordDuration(seconds, { ...shared, [ATTR.errorType]: kind });
   }
@@ -302,7 +302,7 @@ function toAiClientError(
 function errorKind(error: unknown): AiClientErrorKind {
   if (error instanceof Anthropic.APIConnectionError) return "stream_interrupted";
   if (!(error instanceof Anthropic.APIError)) return "stream_interrupted";
-  const status = error.status;
+  const status = typeof error.status === "number" ? error.status : undefined;
   if (status === 429) return "rate_limited";
   if (status === 529) return "overloaded";
   if (status !== undefined && status >= 500) return "server_error";

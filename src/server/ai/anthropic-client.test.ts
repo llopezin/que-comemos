@@ -68,7 +68,7 @@ function setUp(responses: (() => Response)[], env: Record<string, string> = {}) 
     client,
     requests: anthropic.requests,
     collectMetrics: () => metrics.collect(),
-    async spans() {
+    spans: async () => {
       await tracerProvider.forceFlush();
       return exporter.getFinishedSpans();
     },
@@ -96,7 +96,7 @@ function metric(metrics: ResourceMetrics, name: string) {
 }
 
 function points(metrics: ResourceMetrics, name: string): DataPoint<unknown>[] {
-  return (metric(metrics, name)?.dataPoints ?? []) as DataPoint<unknown>[];
+  return metric(metrics, name)?.dataPoints ?? [];
 }
 
 const SHARED_ATTRIBUTES = {
@@ -285,6 +285,91 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
         .filter((span) => span.name.startsWith("chat "))
         .map((span) => span.attributes["quecomemos.repair"]);
       expect(repairs).toEqual(["correction", "regeneration"]);
+    });
+  });
+  describe("on output the use case must reject", () => {
+    it("passes non-JSON text up raw, without throwing", async () => {
+      const { client } = setUp([cannedMessage({ text: "Lo siento, no sé cocinar eso." })]);
+
+      const events = await collect(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(events[0]).toEqual({ type: "output", value: "Lo siento, no sé cocinar eso." });
+      expect(events[1]).toMatchObject({ type: "done", stopReason: "end_turn" });
+    });
+
+    it("passes schema-invalid JSON up parsed, without throwing", async () => {
+      const invalid = { cards: [{ name: "Solo una", minutes: "mucho" }] };
+      const { client } = setUp([cannedMessage({ text: JSON.stringify(invalid) })]);
+
+      const events = await collect(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(events[0]).toEqual({ type: "output", value: invalid });
+    });
+
+    it("passes a truncated answer up with max_tokens as its stop reason", async () => {
+      const { client } = setUp([
+        cannedMessage({ text: '{"cards":[{"name":"Tort', stopReason: "max_tokens" }),
+      ]);
+
+      const events = await collect(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(events).toMatchObject([
+        { type: "output", value: '{"cards":[{"name":"Tort' },
+        { type: "done", stopReason: "max_tokens" },
+      ]);
+    });
+  });
+
+  describe("on a refusal", () => {
+    it("ends with done and a null output, not an error", async () => {
+      const { client, spans } = setUp([
+        cannedMessage({ text: "{", stopReason: "refusal", usage: { input: 50, output: 3 } }),
+      ]);
+
+      const events = await collect(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(events).toEqual([
+        { type: "output", value: null },
+        {
+          type: "done",
+          stopReason: "refusal",
+          usage: {
+            inputTokens: 50,
+            outputTokens: 3,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+          },
+        },
+      ]);
+      const chat = (await spans()).find((span) => span.name.startsWith("chat "));
+      expect(chat?.status.code).toBe(SpanStatusCode.UNSET);
+      expect(chat?.attributes["gen_ai.response.finish_reasons"]).toEqual(["refusal"]);
+    });
+
+    it("ends with a null output when the answer is empty", async () => {
+      const { client } = setUp([cannedMessage({})]);
+
+      const events = await collect(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(events[0]).toEqual({ type: "output", value: null });
+    });
+  });
+
+  describe("on an HTTP error (one attempt until the retry loop lands)", () => {
+    it("throws an AiClientError of the mapped kind, with a fixed span description", async () => {
+      const { client, spans } = setUp([() => errorResponse(529, "overloaded_error")]);
+
+      const failure = await collect(client.proposeRecipes(INPUT, { signal: signal() })).catch(
+        (error: unknown) => error,
+      );
+
+      expect(failure).toBeInstanceOf(AiClientError);
+      expect(failure).toMatchObject({ kind: "overloaded", attempts: 1 });
+      const chat = (await spans()).find((span) => span.name.startsWith("chat "));
+      expect(chat?.status).toEqual({
+        code: SpanStatusCode.ERROR,
+        message: "AI Client call failed: overloaded",
+      });
     });
   });
 });
