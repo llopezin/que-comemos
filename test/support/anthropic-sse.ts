@@ -80,12 +80,57 @@ export function sseResponse(body: string): Response {
   });
 }
 
-/** An Anthropic error response, e.g. 529 `overloaded_error`. */
-export function errorResponse(status: number, type: string): Response {
-  return new Response(JSON.stringify({ type: "error", error: { type, message: "canned" } }), {
+/** An Anthropic error response, e.g. 529 `overloaded_error`. `headers` adds e.g. `retry-after`. */
+export function errorResponse(
+  status: number,
+  type: string,
+  headers: Record<string, string> = {},
+  message = "canned",
+): Response {
+  return new Response(JSON.stringify({ type: "error", error: { type, message } }), {
     status,
-    headers: { "content-type": "application/json", "request-id": "req_test_err" },
+    headers: { "content-type": "application/json", "request-id": "req_test_err", ...headers },
   });
+}
+
+/** The SSE events of a message, cut off after its first `keep` events, as when a connection drops. */
+export function cutStreamBody(message: CannedMessage = {}, keep = 1): string {
+  return messageStreamBody(message)
+    .split("\n\n")
+    .filter((frame) => frame !== "")
+    .slice(0, keep)
+    .map((frame) => `${frame}\n\n`)
+    .join("");
+}
+
+/** A response that never arrives: it rejects only when the request is aborted. */
+export function hangingResponse({ signal }: CannedRequest): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => {
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    });
+  });
+}
+
+/**
+ * A 200 stream that sends `body` and then goes silent until the request is
+ * aborted. The fake fetch cannot cancel a body by itself, so this one listens.
+ */
+export function stallingResponse(body: string) {
+  return ({ signal }: CannedRequest): Response => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(body));
+        signal?.addEventListener("abort", () => {
+          controller.error(new DOMException("The operation was aborted.", "AbortError"));
+        });
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream", "request-id": "req_test_stall" },
+    });
+  };
 }
 
 export interface CapturedRequest {
@@ -93,6 +138,13 @@ export interface CapturedRequest {
   body: Record<string, unknown>;
   signal: AbortSignal | undefined;
 }
+
+/** What a canned response sees of its request. */
+export interface CannedRequest {
+  signal: AbortSignal | undefined;
+}
+
+export type CannedResponse = (request: CannedRequest) => Response | Promise<Response>;
 
 export interface FakeAnthropicFetch {
   fetch: typeof globalThis.fetch;
@@ -105,7 +157,7 @@ export interface FakeAnthropicFetch {
  * queue. `beforeRespond` runs before each answer, e.g. to advance a fake clock.
  */
 export function createFakeAnthropicFetch(
-  responses: readonly (() => Response)[],
+  responses: readonly CannedResponse[],
   options: { beforeRespond?: () => void } = {},
 ): FakeAnthropicFetch {
   const queue = [...responses];
@@ -124,7 +176,7 @@ export function createFakeAnthropicFetch(
     const next = queue.shift();
     if (next === undefined) return Promise.reject(new Error("No canned Anthropic response left"));
     options.beforeRespond?.();
-    return Promise.resolve(next());
+    return Promise.resolve(next({ signal: init?.signal ?? undefined }));
   };
 
   return { fetch, requests };
