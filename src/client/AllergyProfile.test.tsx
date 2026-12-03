@@ -12,6 +12,8 @@ function renderWithAi(scripts: readonly Script[] = []) {
 }
 
 const profileSection = () => screen.getByRole("region", { name: "Alergias e intolerancias" });
+const chip = () =>
+  within(screen.getByRole("banner")).getByRole("button", { name: /alergias/i });
 const entry = (label: string) =>
   within(profileSection()).getByRole<HTMLInputElement>("checkbox", { name: label });
 
@@ -59,5 +61,19 @@ describe("the Allergy Profile", () => {
     await user.click(screen.getByRole("button", { name: "Proponer" }));
     await screen.findByRole("list", { name: "Propuestas" });
     expect(ai.calls).toMatchObject([{ input: { allergyProfile: [] } }]);
+  });
+
+  it("summarises the profile in the header chip", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    expect(chip().textContent).toBe("Sin alergias");
+
+    await user.click(entry("Cacahuetes"));
+    await user.click(entry("Gluten"));
+    expect(chip().textContent).toBe("Alergias: Gluten, Cacahuetes");
+
+    await user.click(entry("Gluten"));
+    await user.click(entry("Cacahuetes"));
+    expect(chip().textContent).toBe("Sin alergias");
   });
 });

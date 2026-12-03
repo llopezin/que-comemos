@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
 import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
+import { AllergyProfileChip } from "./AllergyProfileChip";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
 import { ProposalsView } from "./ProposalsView";
@@ -36,8 +37,7 @@ export function App({ api }: AppProps) {
     <div className="mesa">
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
-        {/* The Allergy Profile chip lands here. */}
-        <div className="mesa-profile-chip" />
+        <AllergyProfileChip profile={allergies} />
       </header>
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
