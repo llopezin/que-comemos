@@ -22,6 +22,7 @@ export function App({ api }: AppProps) {
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const allergies = NO_ALLERGIES;
+  const limited = useUntil(usageLimitResetAt(proposals.state));
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -50,6 +51,7 @@ export function App({ api }: AppProps) {
               setEmptyListTried(false);
             }}
             onSubmit={propose}
+            submitDisabled={limited}
             message={
               emptyListTried
                 ? EMPTY_LIST
@@ -69,6 +71,11 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
+        {limited && (
+          <p role="alert" className="banner banner-amber">
+            Demasiadas peticiones seguidas; espera unos minutos.
+          </p>
+        )}
         <ProposalsView state={proposals.state} onRetry={propose} />
       </main>
     </div>
@@ -84,6 +91,34 @@ function tooLongMessage(state: ProposalsState, ingredients: string): string | un
   if (error.field !== "ingredients" || error.reason !== "too_long") return undefined;
   const length = codePointLength(ingredients);
   return `La lista es demasiado larga (${String(length)}/${String(INGREDIENT_LIST_MAX)} caracteres). Recórtala un poco.`;
+}
+
+/** When our usage limit lets the Person propose again, if the last request hit it. */
+function usageLimitResetAt(state: ProposalsState): string | undefined {
+  return state.status === "settled" && state.outcome.type === "usage_limit"
+    ? state.outcome.resetAt
+    : undefined;
+}
+
+/** Whether the clock is still before `until` (an ISO time). Re-renders when it passes. */
+function useUntil(until: string | undefined): boolean {
+  /** The last `until` the clock has passed. */
+  const [passed, setPassed] = useState<string>();
+
+  useEffect(() => {
+    if (until === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setPassed(until);
+      },
+      Math.max(0, Date.parse(until) - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [until]);
+
+  return until !== undefined && passed !== until;
 }
 
 /**

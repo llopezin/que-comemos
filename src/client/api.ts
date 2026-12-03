@@ -6,6 +6,7 @@ import {
   aiUnavailableErrorSchema,
   PROPOSALS_PATH,
   proposalsEventSchema,
+  usageLimitErrorSchema,
   validationErrorSchema,
   type ProposalsErrorKind,
   type ProposalsEvent,
@@ -119,6 +120,11 @@ async function readProposals(
   if (response.status === 503) {
     const error = aiUnavailableErrorSchema.safeParse(await readJson(response));
     if (error.success) return { type: "unavailable" };
+  }
+  if (response.status === 429) {
+    // Our own limit: the caller waits until resetAt. Never retried here.
+    const limit = usageLimitErrorSchema.safeParse(await readJson(response));
+    if (limit.success) return { type: "usage_limit", resetAt: limit.data.resetAt };
   }
   if (response.status !== 200 || response.body === null) return { type: "cut" };
 

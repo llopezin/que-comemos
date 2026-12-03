@@ -8,11 +8,13 @@ import type {
   AiUnavailableError,
   ProposalsErrorKind,
   ProposalsEvent,
+  UsageLimitError,
   ValidationError,
 } from "../../shared/proposals";
 import { AiClientError, type AiClient, type AiClientErrorKind } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
+import { createTokenBucketLimiter } from "../limiter";
 import {
   proposeRecipes,
   type Proposal,
@@ -24,13 +26,23 @@ const METER_NAME = "quecomemos-api";
 
 export function proposalsRoute(deps: AppDeps) {
   const route = new Hono();
+  const ipFloor = createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock });
 
   route.post("/", async (c) => {
     // 1. Validation (400).
     const validated = validate(await readJson(c));
     if (!validated.ok) return c.json(validated.error, 400);
 
-    // 2. The IP floor (429) goes here.
+    // 2. The IP floor (429).
+    const floor = ipFloor.take(deps.clientIp(c));
+    if (!floor.allowed) {
+      const body: UsageLimitError = {
+        error: "usage_limit",
+        scope: "ip",
+        resetAt: floor.resetAt.toISOString(),
+      };
+      return c.json(body, 429);
+    }
 
     // 3. Build the AI Client (503 on MissingApiKeyError), before any stream.
     let aiClient: AiClient;

@@ -277,3 +277,87 @@ describe("POST /api/proposals, no API key", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("POST /api/proposals, the IP floor (row 12)", () => {
+  const T0 = new Date("2026-01-01T00:00:00Z").getTime();
+
+  /** An app on a clock the test moves, with the IP per request from a header. */
+  function floorSetup(scripts: readonly Script[] = []) {
+    let now = T0;
+    const ai = createFakeAiClient(scripts);
+    const built = { count: 0 };
+    const app = createApp(
+      testDeps({
+        aiClientFactory: () => {
+          built.count++;
+          return ai;
+        },
+        clock: { now: () => new Date(now) },
+        clientIp: (c) => c.req.header("x-test-ip") ?? "198.51.100.1",
+      }),
+    );
+    const send = async (ip = "198.51.100.1", ingredients = success.ingredients) => {
+      const res = await app.request(
+        "/api/proposals",
+        post({ ingredients, allergies: [] }, { "x-test-ip": ip }),
+      );
+      await res.clone().text();
+      return res;
+    };
+    const advance = (ms: number) => {
+      now += ms;
+    };
+    return { ai, built, send, advance };
+  }
+
+  /** Enough AI Client scripts for every request that gets through. */
+  const enoughScripts: Script[] = Array.from({ length: 31 }, () => success.scripts).flat();
+
+  it("answers the 31st request in the window with 429 and resetAt, before any stream and with no AI call", async () => {
+    const { ai, built, send } = floorSetup(enoughScripts);
+
+    for (let i = 0; i < 30; i++) expect((await send()).status).toBe(200);
+    const res = await send();
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(await res.json()).toEqual({
+      error: "usage_limit",
+      scope: "ip",
+      resetAt: "2026-01-01T00:00:20.000Z",
+    });
+    expect(ai.calls).toHaveLength(30);
+    expect(built.count).toBe(30);
+  });
+
+  it("lets a request through again once the clock passes resetAt", async () => {
+    const { ai, send, advance } = floorSetup(enoughScripts);
+    for (let i = 0; i < 30; i++) await send();
+    expect((await send()).status).toBe(429);
+
+    advance(19_999);
+    expect((await send()).status).toBe(429);
+    advance(1);
+    expect((await send()).status).toBe(200);
+
+    expect(ai.calls).toHaveLength(31);
+  });
+
+  it("counts separate IPs separately", async () => {
+    const { send } = floorSetup(enoughScripts);
+    for (let i = 0; i < 30; i++) await send("198.51.100.1");
+
+    expect((await send("198.51.100.1")).status).toBe(429);
+    expect((await send("198.51.100.2")).status).toBe(200);
+  });
+
+  it("answers validation first: an invalid body is a 400 even past the floor, and doesn't count", async () => {
+    const { send } = floorSetup(enoughScripts);
+    for (let i = 0; i < 29; i++) await send();
+
+    expect((await send(undefined, "  ")).status).toBe(400);
+    expect((await send()).status).toBe(200);
+    expect((await send(undefined, "  ")).status).toBe(400);
+    expect((await send()).status).toBe(429);
+  });
+});
