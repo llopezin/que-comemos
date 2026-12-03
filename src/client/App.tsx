@@ -13,7 +13,14 @@ import { ProposalsView } from "./ProposalsView";
 import { RecipeWorkbench } from "./RecipeWorkbench";
 import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
-import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
+import {
+  later,
+  usageLimitCopy,
+  UsageLimitContext,
+  useUntil,
+  type ActiveUsageLimit,
+  type UsageLimit,
+} from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
 import { FavouritesContext, useFavourites } from "./useFavourites";
 import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
@@ -34,10 +41,11 @@ export function App({ api }: AppProps) {
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const listField = useRef<HTMLTextAreaElement>(null);
-  /** When our usage limit lets the Person send again, if a chat turn hit it. */
-  const [chatResetAt, setChatResetAt] = useState<string>();
-  const limited = useUntil(later(usageLimitResetAt(proposals.state), chatResetAt));
-  const usageLimit: UsageLimit = { limited, reportChatLimit: setChatResetAt };
+  /** The usage limit a chat turn hit, if one did. */
+  const [chatLimit, setChatLimit] = useState<ActiveUsageLimit>();
+  const activeLimit = useUntil(later(proposalsLimit(proposals.state), chatLimit));
+  const limited = activeLimit !== undefined;
+  const usageLimit: UsageLimit = { active: activeLimit, reportChatLimit: setChatLimit };
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
   const profileSectionId = useId();
@@ -197,9 +205,9 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
-        {limited && (
+        {activeLimit !== undefined && (
           <p role="alert" className="banner banner-amber">
-            Demasiadas peticiones seguidas; espera unos minutos.
+            {usageLimitCopy(activeLimit)}
           </p>
         )}
         {allergyPromptShown && (
@@ -301,11 +309,11 @@ function tooLongMessage(state: ProposalsState, ingredients: string): string | un
   return `La lista es demasiado larga (${String(length)}/${String(INGREDIENT_LIST_MAX)} caracteres). Recórtala un poco.`;
 }
 
-/** When our usage limit lets the Person propose again, if the last request hit it. */
-function usageLimitResetAt(state: ProposalsState): string | undefined {
-  return state.status === "settled" && state.outcome.type === "usage_limit"
-    ? state.outcome.resetAt
-    : undefined;
+/** The usage limit the last proposals request hit, if it did. */
+function proposalsLimit(state: ProposalsState): ActiveUsageLimit | undefined {
+  if (state.status !== "settled" || state.outcome.type !== "usage_limit") return undefined;
+  const { scope, resetAt } = state.outcome;
+  return { scope, resetAt };
 }
 
 /**

@@ -1,29 +1,37 @@
 // Our usage limit, shared by proposals and the Adaptation Chat: one amber
-// banner, and Proponer and Enviar both disabled until `resetAt`.
+// banner, and Proponer, Enviar and Reintentar all disabled until `resetAt`.
 import { createContext, useEffect, useState } from "react";
+import type { UsageLimitError } from "../shared/proposals";
+
+/** A 429 of ours: which limit was hit, and when it lets the Person send again. */
+export type ActiveUsageLimit = Pick<UsageLimitError, "scope" | "resetAt">;
 
 export interface UsageLimit {
-  /** Our usage limit was hit and `resetAt` hasn't passed yet. */
-  limited: boolean;
-  /** A chat turn hit our usage limit: limit everything until `resetAt`. */
-  reportChatLimit: (resetAt: string) => void;
+  /** The limit that holds now, until its `resetAt`; undefined when none does. */
+  active: ActiveUsageLimit | undefined;
+  /** A chat turn hit our usage limit: limit everything until its `resetAt`. */
+  reportChatLimit: (limit: ActiveUsageLimit) => void;
 }
 
 /** Provided by App. The default never limits, for a chat rendered on its own. */
 export const UsageLimitContext = createContext<UsageLimit>({
-  limited: false,
+  active: undefined,
   reportChatLimit: () => {},
 });
 
-/** The later of two ISO times, either of which may be missing. */
-export function later(a: string | undefined, b: string | undefined): string | undefined {
+/** Of two limits, either of which may be missing, the one with the later `resetAt`. */
+export function later(
+  a: ActiveUsageLimit | undefined,
+  b: ActiveUsageLimit | undefined,
+): ActiveUsageLimit | undefined {
   if (a === undefined) return b;
   if (b === undefined) return a;
-  return Date.parse(a) >= Date.parse(b) ? a : b;
+  return Date.parse(a.resetAt) >= Date.parse(b.resetAt) ? a : b;
 }
 
-/** Whether the clock is still before `until` (an ISO time). Re-renders when it passes. */
-export function useUntil(until: string | undefined): boolean {
+/** `limit` while the clock is still before its `resetAt`. Re-renders when it passes. */
+export function useUntil(limit: ActiveUsageLimit | undefined): ActiveUsageLimit | undefined {
+  const until = limit?.resetAt;
   /** The last `until` the clock has passed. */
   const [passed, setPassed] = useState<string>();
 
@@ -40,5 +48,25 @@ export function useUntil(until: string | undefined): boolean {
     };
   }, [until]);
 
-  return until !== undefined && passed !== until;
+  return until !== undefined && passed !== until ? limit : undefined;
+}
+
+/** `resetAt` as the Person reads it: HH:MM in Madrid, where the day's budget resets. */
+export function resetClockTime(resetAt: string): string {
+  return new Intl.DateTimeFormat("es-ES", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "Europe/Madrid",
+  }).format(new Date(resetAt));
+}
+
+/** The amber banner's copy for the limit that holds. */
+export function usageLimitCopy(limit: ActiveUsageLimit): string {
+  switch (limit.scope) {
+    case "ip":
+      return "Demasiadas peticiones seguidas; espera unos minutos.";
+    case "person":
+      return `Has llegado al límite de uso de hoy. Vuelve a partir de las ${resetClockTime(limit.resetAt)}.`;
+  }
 }

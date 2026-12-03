@@ -26,6 +26,7 @@ import {
 import type { ShownRecipeCard } from "../shared/recipes";
 import { WEB_SERVICE_NAME } from "../shared/telemetry";
 import { readSseFrames } from "./sse";
+import type { ActiveUsageLimit } from "./usage-limit";
 
 export type Fetch = typeof globalThis.fetch;
 
@@ -42,7 +43,7 @@ export type ProposalsOutcome =
   /** Our 400. */
   | { type: "validation"; error: ValidationError }
   /** Our 429: Proponer waits until `resetAt`. */
-  | { type: "usage_limit"; resetAt: string }
+  | ({ type: "usage_limit" } & ActiveUsageLimit)
   /** 503: the server can't reach Claude at all. */
   | { type: "unavailable" }
   /** The stream closed with no terminal event, or the server failed without SSE. */
@@ -65,7 +66,7 @@ export type AdaptationsOutcome =
   /** Our 400. */
   | { type: "validation"; error: AdaptationsValidationError }
   /** Our 429: Enviar waits until `resetAt`. */
-  | { type: "usage_limit"; resetAt: string }
+  | ({ type: "usage_limit" } & ActiveUsageLimit)
   /** 503: the server can't reach Claude at all. */
   | { type: "unavailable" }
   /** The stream closed with no terminal event, or the server failed without SSE. */
@@ -164,7 +165,7 @@ const SETTLED_ADAPTATIONS: ReadonlySet<AdaptationsOutcome["type"]> = new Set([
 /** How a call can fail before its SSE stream opens. */
 type HttpFailure<V> =
   | { type: "validation"; error: V }
-  | { type: "usage_limit"; resetAt: string }
+  | ({ type: "usage_limit" } & ActiveUsageLimit)
   | { type: "unavailable" }
   | { type: "cut" }
   | { type: "network" }
@@ -201,7 +202,8 @@ async function openStream<V>(
   if (response.status === 429) {
     // Our own limit: the caller waits until resetAt. Never retried here.
     const limit = usageLimitErrorSchema.safeParse(await readJson(response));
-    if (limit.success) return fail({ type: "usage_limit", resetAt: limit.data.resetAt });
+    if (limit.success)
+      return fail({ type: "usage_limit", scope: limit.data.scope, resetAt: limit.data.resetAt });
   }
   if (response.status !== 200 || response.body === null) return fail({ type: "cut" });
   return { ok: true, body: response.body };
