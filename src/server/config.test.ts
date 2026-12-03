@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MODEL_PRICES } from "./ai/config";
+import { MODEL_CATALOG } from "./ai/config";
 import { loadConfig } from "./config";
 
 describe("loadConfig", () => {
@@ -37,8 +37,8 @@ describe("loadConfig", () => {
     });
   });
 
-  describe("model prices", () => {
-    it.each(Object.keys(MODEL_PRICES))("accepts %s for either route", (model) => {
+  describe("the model catalog", () => {
+    it.each(Object.keys(MODEL_CATALOG))("accepts %s for either route", (model) => {
       expect(() => loadConfig({ RECIPES_MODEL: model, ADAPTATION_MODEL: model })).not.toThrow();
     });
 
