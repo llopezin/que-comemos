@@ -49,7 +49,7 @@ export interface OpenedAiCall {
    * outcome: it needs nothing from the request, so it still works after the
    * client has gone.
    */
-  charge(usage: Usage): void;
+  charge: (usage: Usage) => void;
 }
 
 /**
