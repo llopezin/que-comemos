@@ -48,6 +48,7 @@ Para la primera Eval Run:
 ## Consecuencias aceptadas
 
 - **Reintentos invisibles para la persona:** el servidor reintenta 408, 409, 429, 529, 5xx y errores de conexión antes del primer evento, y la persona solo ve que tarda. En la conversación, los reintentos se paran en el primer evento que llega a la persona; después, un corte se muestra como corte y no se reintenta.
+- **Límite de uso por coste estimado:** 0,25 USD al día por persona, compartidos entre propuestas y conversación, con reinicio a las 00:00 (Europe/Madrid). Se cobra después de cada llamada, con reintentos, correcciones, llamadas fallidas y cancelaciones a medias incluidas. Por eso el servidor no arranca si `RECIPES_MODEL` o `ADAPTATION_MODEL` nombran un modelo sin precio: su gasto no contaría.
 - **Límites en memoria:** el límite por IP y el límite de uso por persona se pierden al reiniciar el servidor. Borrar la cookie reinicia el límite por persona; el límite por IP sigue acotando el abuso.
 - **Perfil y favoritas por dispositivo:** el perfil de alergias, las favoritas y la lista de la compra viven en `localStorage` y se pierden al borrar los datos del sitio.
 - Una respuesta solo de texto cortada por `max_tokens` se muestra como cortada.

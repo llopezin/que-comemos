@@ -49,7 +49,7 @@ cp .env.example .env
 
   Hace falta para proponer recetas y para la conversación de adaptación. Sin clave, el servidor arranca y responde a `/api/health`, pero esas dos rutas responden 503 con un error claro (`missing_api_key`). La clave solo la lee el servidor y nunca llega al navegador. `.env` está en `.gitignore`: no la subas al repositorio.
 
-- **`RECIPES_MODEL` y `ADAPTATION_MODEL`** eligen los modelos (por defecto, Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación). Un modelo nuevo tiene que tener precio en la tabla de precios del servidor (`estimateCost`), o su coste no se puede calcular.
+- **`RECIPES_MODEL` y `ADAPTATION_MODEL`** eligen los modelos (por defecto, Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación). Un modelo nuevo tiene que tener precio en la tabla de precios del servidor (`MODEL_PRICES`): si alguna de las dos variables nombra un modelo sin precio, el servidor no arranca, porque su coste no contaría para el límite de uso.
 - **`OTEL_EXPORTER_OTLP_ENDPOINT`** apunta al colector (`http://localhost:4318`). Si lo dejas vacío, la telemetría se descarta y la app funciona igual.
 
 ## Desarrollo
@@ -82,7 +82,7 @@ Además de proponer recetas y adaptarlas conversando, la app tiene tres funcione
 
 ### Límite de uso por persona
 
-Cada persona (un id anónimo en una cookie) puede gastar 0,25 USD de coste estimado al día entre propuestas y conversación. El contador se reinicia a las 00:00 (Europe/Madrid). Se comprueba antes de cada llamada a Claude y se cobra después, contando reintentos, llamadas de corrección, llamadas fallidas y cancelaciones a medias. Los contadores están en memoria: si el servidor se reinicia, se pierden. Los valores están en la configuración del servidor (`usageLimit`), sin variable de entorno.
+Cada persona (un id anónimo en una cookie) puede gastar 0,25 USD de coste estimado al día entre propuestas y conversación. El contador se reinicia a las 00:00 (Europe/Madrid). Se comprueba antes de cada llamada a Claude y se cobra después, contando reintentos, llamadas de corrección, llamadas fallidas y cancelaciones a medias. Los contadores están en memoria: si el servidor se reinicia, se pierden. Los valores están en la configuración del servidor (`usageLimit`), sin variable de entorno. Quien llega al límite ve el aviso ámbar hasta las 00:00 (hora de Madrid); para probarlo de nuevo antes, reinicia el servidor.
 
 En las rutas que llaman a Claude, las comprobaciones van en este orden: petición no válida (400), límite por IP (429, `scope: "ip"`), límite por persona (429, `scope: "person"`) y falta de clave (503).
 
@@ -164,7 +164,7 @@ pnpm eval -- --update-baseline              # si pasa, convierte esta ejecución
 
 - **`--runs <n>`:** ejecuciones por caso (por defecto, 3). Se ejecutan de 3 en 3.
 - **`--case <id>`:** solo ese caso (el `id` del YAML, p. ej. `01-lista-normal`).
-- **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo sin precio en la tabla sale como «sin precio».
+- **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo sin precio pasado con estas opciones se ejecuta y sale como «sin precio»; en cambio, si `RECIPES_MODEL` o `ADAPTATION_MODEL` nombran un modelo sin precio, `pnpm eval` se para al arrancar, igual que el servidor.
 - **`--update-baseline`:** ver [Baseline](#baseline-y-avisos). No se puede combinar con `--case`.
 
 Cada caso pasa por los mismos casos de uso del servidor que una petición real (validación con Zod, llamada de corrección, Allergen Check, descarte y regeneración), pero sin el límite por IP ni el límite de uso. Por ejecución se comprueba en código el esquema, el número de fichas, que lo que hay salga de la lista y lo propio de cada caso (adaptación aplicada, exclusiones veganas, inyección, alérgeno oculto). Un juez (Claude Opus 5.5) puntúa del 1 al 5 los pasos, las cantidades y, en la adaptación, si cumple lo pedido; una ficha pasa con un 4 o más en cada criterio.
