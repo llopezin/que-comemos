@@ -7,7 +7,7 @@ import type { Api } from "./api";
 import { diffCards, type CardDiff } from "./card-diff";
 import { failureMessage, REJECTED } from "./chat-failures";
 import { buildChatWindow, type ChatMessage } from "./chat-messages";
-import { UsageLimitContext } from "./usage-limit";
+import { limitOf, UsageLimitContext } from "./usage-limit";
 
 /** A chat message with a stable id, for keys and updates. */
 export type KeyedChatMessage = ChatMessage & { id: number };
@@ -56,8 +56,7 @@ export function useAdaptationChat(
   const [rejected, setRejected] = useState<AdaptationChat["rejected"]>();
   const [pending, setPending] = useState(false);
   const [highlights, setHighlights] = useState<CardDiff>();
-  const { active: activeLimit, reportChatLimit } = useContext(UsageLimitContext);
-  const limited = activeLimit !== undefined;
+  const { limited, reportChatLimit } = useContext(UsageLimitContext);
   const current = useRef<{ controller: AbortController; replyId: number }>(undefined);
   const nextId = useRef(0);
   const newId = () => ++nextId.current;
@@ -177,7 +176,7 @@ export function useAdaptationChat(
             // The turn never happened: the amber banner says why.
             setMessages((prev) => prev.filter((m) => m.id !== replyId && m.id !== addedId));
             keepMessage();
-            reportChatLimit({ scope: outcome.scope, resetAt: outcome.resetAt });
+            reportChatLimit(limitOf(outcome));
             return;
           case "cut":
             // The partial text stays, marked cut, with Reintentar.

@@ -45,12 +45,12 @@ const ERROR_COPY: Record<ProposalsErrorKind, BannerCopy> = {
 export function FailureBanner({ failure, onRetry }: { failure: Failure; onRetry: () => void }) {
   const copy = failure.type === "error" ? ERROR_COPY[failure.kind] : GENERIC;
   /** Disabled, as Proponer is, while our usage limit is hit. */
-  const { active } = useContext(UsageLimitContext);
+  const { limited } = useContext(UsageLimitContext);
   return (
     <div role="alert" className="banner banner-red">
       <p>{copy.message}</p>
       {copy.retry && (
-        <button type="button" onClick={onRetry} disabled={active !== undefined}>
+        <button type="button" onClick={onRetry} disabled={limited}>
           Reintentar
         </button>
       )}

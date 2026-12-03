@@ -26,7 +26,7 @@ import {
 import type { ShownRecipeCard } from "../shared/recipes";
 import { WEB_SERVICE_NAME } from "../shared/telemetry";
 import { readSseFrames } from "./sse";
-import type { ActiveUsageLimit } from "./usage-limit";
+import { limitOf, type ActiveUsageLimit } from "./usage-limit";
 
 export type Fetch = typeof globalThis.fetch;
 
@@ -202,8 +202,7 @@ async function openStream<V>(
   if (response.status === 429) {
     // Our own limit: the caller waits until resetAt. Never retried here.
     const limit = usageLimitErrorSchema.safeParse(await readJson(response));
-    if (limit.success)
-      return fail({ type: "usage_limit", scope: limit.data.scope, resetAt: limit.data.resetAt });
+    if (limit.success) return fail({ type: "usage_limit", ...limitOf(limit.data) });
   }
   if (response.status !== 200 || response.body === null) return fail({ type: "cut" });
   return { ok: true, body: response.body };

@@ -15,6 +15,7 @@ import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
 import {
   later,
+  limitOf,
   usageLimitCopy,
   UsageLimitContext,
   useUntil,
@@ -45,7 +46,7 @@ export function App({ api }: AppProps) {
   const [chatLimit, setChatLimit] = useState<ActiveUsageLimit>();
   const activeLimit = useUntil(later(proposalsLimit(proposals.state), chatLimit));
   const limited = activeLimit !== undefined;
-  const usageLimit: UsageLimit = { active: activeLimit, reportChatLimit: setChatLimit };
+  const usageLimit: UsageLimit = { limited, reportChatLimit: setChatLimit };
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
   const profileSectionId = useId();
@@ -312,8 +313,7 @@ function tooLongMessage(state: ProposalsState, ingredients: string): string | un
 /** The usage limit the last proposals request hit, if it did. */
 function proposalsLimit(state: ProposalsState): ActiveUsageLimit | undefined {
   if (state.status !== "settled" || state.outcome.type !== "usage_limit") return undefined;
-  const { scope, resetAt } = state.outcome;
-  return { scope, resetAt };
+  return limitOf(state.outcome);
 }
 
 /**

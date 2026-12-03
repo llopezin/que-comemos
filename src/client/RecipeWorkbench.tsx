@@ -235,9 +235,9 @@ function Bubble({ message, onRetry }: { message: KeyedChatMessage; onRetry?: () 
 
 /** Disabled, as Enviar is, while our usage limit is hit. */
 function Retry({ onRetry }: { onRetry: () => void }) {
-  const { active } = useContext(UsageLimitContext);
+  const { limited } = useContext(UsageLimitContext);
   return (
-    <button type="button" onClick={onRetry} disabled={active !== undefined}>
+    <button type="button" onClick={onRetry} disabled={limited}>
       Reintentar
     </button>
   );

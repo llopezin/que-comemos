@@ -8,17 +8,22 @@ import { USAGE_LIMIT_TIME_ZONE } from "../shared/usage-limit";
 export type ActiveUsageLimit = Pick<UsageLimitError, "scope" | "resetAt">;
 
 export interface UsageLimit {
-  /** The limit that holds now, until its `resetAt`; undefined when none does. */
-  active: ActiveUsageLimit | undefined;
+  /** A limit holds now, until its `resetAt`: Proponer, Enviar and Reintentar are disabled. */
+  limited: boolean;
   /** A chat turn hit our usage limit: limit everything until its `resetAt`. */
   reportChatLimit: (limit: ActiveUsageLimit) => void;
 }
 
 /** Provided by App. The default never limits, for a chat rendered on its own. */
 export const UsageLimitContext = createContext<UsageLimit>({
-  active: undefined,
+  limited: false,
   reportChatLimit: () => {},
 });
+
+/** The limit a `usage_limit` outcome, or our 429's body, carries. */
+export function limitOf({ scope, resetAt }: ActiveUsageLimit): ActiveUsageLimit {
+  return { scope, resetAt };
+}
 
 /** Of two limits, either of which may be missing, the one with the later `resetAt`. */
 export function later(
