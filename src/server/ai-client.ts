@@ -4,17 +4,16 @@
 // test/support implement it.
 
 import type { AllergyProfile, ProfileEntryId } from "../shared/allergens";
+import type { ChatWindow } from "../shared/chat-window";
 import type { IngredientList } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 
-export type { AllergyProfile, IngredientList };
+export type { AllergyProfile, ChatWindow, IngredientList };
 
 // --- Domain inputs -----------------------------------------------------------
 
 /** The Recipe Card an Adaptation starts from: the card as shown. */
 export type RecipeCard = ShownRecipeCard;
-/** PLACEHOLDER: the Adaptation Chat messages sent with a turn. Build spec: Adaptation Chat refines it. */
-export type ChatWindow = readonly unknown[];
 
 export interface ProposeRecipesInput {
   ingredientList: IngredientList;
