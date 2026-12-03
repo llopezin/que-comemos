@@ -337,11 +337,12 @@ describe("proposeRecipes, allergen-violating recipes (row 7)", () => {
       new AbortController().signal,
     );
 
-    expect(lactoseOnly.aiClient.calls[1]?.input.avoidAllergens).toEqual(["lactose_intolerance"]);
-    expect(bothEntries.aiClient.calls[1]?.input.avoidAllergens).toEqual([
-      "milk",
-      "lactose_intolerance",
-    ]);
+    expect(lactoseOnly.aiClient.calls[1]).toMatchObject({
+      input: { avoidAllergens: ["lactose_intolerance"] },
+    });
+    expect(bothEntries.aiClient.calls[1]).toMatchObject({
+      input: { avoidAllergens: ["milk", "lactose_intolerance"] },
+    });
   });
 
   it("exposes the raw output of every call, from before the Allergen Check", async () => {
