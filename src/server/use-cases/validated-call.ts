@@ -1,7 +1,7 @@
 // What the proposals and Adaptation use cases share about calling the AI
 // Client: a call log that keeps every raw output and the summed usage, and a
 // validated call with one correction call.
-import type { Counter } from "@opentelemetry/api";
+import type { Counter, Meter } from "@opentelemetry/api";
 import type { z } from "zod";
 import {
   AiClientError,
@@ -146,4 +146,11 @@ export async function validatedCall<T>(
   options: Omit<ValidationOptions<T>, "correct">,
 ): Promise<Validated<T>> {
   return validateWithCorrection(await call(), { ...options, correct: call });
+}
+
+/** The unrecognised-ingredients counter, shared by proposals and Adaptations. No attributes (ADR 0003). */
+export function createUnrecognisedIngredientsCounter(meter: Meter): Counter {
+  return meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {
+    description: "Ingredient lines the allergen dictionary did not recognise",
+  });
 }

@@ -4,6 +4,7 @@ import { isBlank } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 import type { AdaptationsValidationError } from "../shared/adaptations";
 import type { Api } from "./api";
+import { diffCards, type CardDiff } from "./card-diff";
 import { buildChatWindow, type ChatMessage } from "./chat-thread";
 
 /** A thread message with a stable id, for keys and updates. */
@@ -12,6 +13,10 @@ export type ThreadMessage = ChatMessage & { id: number };
 export interface AdaptationChat {
   /** The card as it stands now: the original until an Adaptation replaces it. */
   card: ShownRecipeCard;
+  /** A new card is on its way (`card_pending`): the card is dimmed. */
+  pending: boolean;
+  /** What the last Adaptation changed, highlighted until the next message is sent. */
+  highlights: CardDiff | undefined;
   thread: readonly ThreadMessage[];
   /** A reply is streaming: Enviar is «■ Detener». */
   streaming: boolean;
@@ -42,6 +47,8 @@ export function useAdaptationChat(
   const [draft, setDraft] = useState("");
   const [thread, setThread] = useState<readonly ThreadMessage[]>([]);
   const [rejected, setRejected] = useState<AdaptationChat["rejected"]>();
+  const [pending, setPending] = useState(false);
+  const [highlights, setHighlights] = useState<CardDiff>();
   const current = useRef<{ controller: AbortController; replyId: number }>(undefined);
   const nextId = useRef(0);
   const newId = () => ++nextId.current;
@@ -84,6 +91,8 @@ export function useAdaptationChat(
     const replyId = newId();
     current.current = { controller, replyId };
     setRejected(undefined);
+    setHighlights(undefined);
+    setPending(false);
     setThread([...base, { id: replyId, role: "assistant", text: "", status: "streaming" }]);
     const isCurrent = () => current.current?.controller === controller;
 
@@ -92,18 +101,25 @@ export function useAdaptationChat(
         { card, allergies, window: buildChatWindow(before), message },
         controller.signal,
         (event) => {
-          if (!isCurrent() || event.type !== "text") return;
+          if (!isCurrent()) return;
+          if (event.type === "card_pending") {
+            setPending(true);
+            return;
+          }
           updateReply(replyId, (reply) => ({ ...reply, text: reply.text + event.delta }));
         },
       )
       .then((outcome) => {
         if (!isCurrent()) return;
         current.current = undefined;
+        // Whatever the outcome, the card is no longer on its way.
+        setPending(false);
         switch (outcome.type) {
           case "done_text":
             updateReply(replyId, (reply) => ({ ...reply, status: "complete" }));
             return;
           case "card":
+            setHighlights(diffCards(card, outcome.card));
             setCard(outcome.card);
             updateReply(replyId, (reply) => ({ ...reply, status: "complete" }));
             return;
@@ -112,6 +128,7 @@ export function useAdaptationChat(
               ...reply,
               status: "complete",
               notApplied: outcome.reason,
+              ...(outcome.reason === "allergen" && { conflicts: outcome.allergens }),
             }));
             return;
           case "validation":
@@ -147,6 +164,7 @@ export function useAdaptationChat(
     const turn = current.current;
     if (turn === undefined) return;
     current.current = undefined;
+    setPending(false);
     turn.controller.abort();
     updateReply(turn.replyId, (reply) => ({ ...reply, status: "stopped" }));
   }
@@ -164,6 +182,8 @@ export function useAdaptationChat(
 
   return {
     card,
+    pending,
+    highlights,
     thread,
     draft,
     setDraft,

@@ -1,5 +1,6 @@
-import { useId, type SyntheticEvent } from "react";
-import type { AllergyProfile } from "../shared/allergens";
+import { Fragment, useId, type SyntheticEvent } from "react";
+import { checkAllergens } from "../shared/allergen-check";
+import { ALLERGEN_LABELS, type AllergenId, type AllergyProfile } from "../shared/allergens";
 import { PERSON_MESSAGE_MAX } from "../shared/chat-window";
 import { codePointLength } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
@@ -18,16 +19,59 @@ export interface RecipeWorkbenchProps {
 /** The opened Recipe Card with its Adaptation Chat: side by side on desktop, stacked on mobile. */
 export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) {
   const chat = useAdaptationChat(api, card, allergies);
+  // A conflicting card is never shown, even after a mid-chat profile change.
+  const { conflicts } = checkAllergens(chat.card, allergies);
   return (
     <div className="workbench">
-      <RecipeCard card={chat.card} />
+      {conflicts.length > 0 ? (
+        <div className="allergen-notice" role="alert">
+          {`Esta receta ya no encaja con tu perfil de alergias: contiene ${allergenList(conflicts)}. Pídele al chat que lo cambie o elige otra receta.`}
+        </div>
+      ) : (
+        <RecipeCard card={chat.card} highlights={chat.highlights} pending={chat.pending} />
+      )}
       <AdaptationChatPanel chat={chat} />
     </div>
   );
 }
 
+/** The Allergens' labels mid-sentence: «cacahuetes», «huevo y leche». */
+function allergenList(ids: readonly AllergenId[]): string {
+  const labels = ids.map((id) => ALLERGEN_LABELS[id].toLowerCase());
+  const last = labels.pop();
+  return labels.length === 0 ? (last ?? "") : `${labels.join(", ")} y ${String(last)}`;
+}
+
+/** The app's message when an Adaptation isn't applied: the card stays as it was. */
+function NotAppliedMessage({
+  message,
+  onRetry,
+}: {
+  message: Extract<ThreadMessage, { role: "assistant" }>;
+  onRetry: () => void;
+}) {
+  if (message.notApplied === "allergen") {
+    const conflicts = message.conflicts ?? [];
+    return (
+      <p className="chat-app chat-app-danger" role="alert">
+        {`No he aplicado el cambio: la nueva versión contiene ${allergenList(conflicts)}, que ${conflicts.length > 1 ? "están" : "está"} en tu perfil.`}
+      </p>
+    );
+  }
+  return (
+    <p className="chat-app" role="alert">
+      <span>{INCOMPLETE_CARD}</span>{" "}
+      <button type="button" onClick={onRetry}>
+        Reintentar
+      </button>
+    </p>
+  );
+}
+
 const STOPPED = "Detenida. La respuesta está incompleta.";
 const CUT = "Se cortó la conexión. La respuesta está incompleta.";
+const INCOMPLETE_CARD =
+  "No he podido aplicar el cambio: la ficha nueva llegó incompleta. Prueba a pedirlo otra vez.";
 
 function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
   const { draft, rejected } = chat;
@@ -51,15 +95,19 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
   return (
     <section className="chat" aria-label="Adaptar la receta">
       <div role="log" aria-label="Chat de la receta" className="chat-thread">
-        {chat.thread.map((entry) => (
-          <Bubble
-            key={entry.id}
-            message={entry}
-            onRetry={() => {
-              chat.retry(entry.id);
-            }}
-          />
-        ))}
+        {chat.thread.map((entry) => {
+          const retry = () => {
+            chat.retry(entry.id);
+          };
+          return (
+            <Fragment key={entry.id}>
+              <Bubble message={entry} onRetry={retry} />
+              {entry.role === "assistant" && entry.notApplied !== undefined && (
+                <NotAppliedMessage message={entry} onRetry={retry} />
+              )}
+            </Fragment>
+          );
+        })}
       </div>
       <form className="chat-form" onSubmit={submit} noValidate>
         <label htmlFor={fieldId} className="visually-hidden">
