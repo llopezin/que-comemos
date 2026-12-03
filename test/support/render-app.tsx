@@ -22,6 +22,10 @@ import { TEST_CLIENT_IP } from "./server-deps";
 
 // Vitest runs without globals, so Testing Library can't register this itself.
 afterEach(cleanup);
+// Person data lives in localStorage (ADR 0003); each test starts a new browser.
+afterEach(() => {
+  localStorage.clear();
+});
 
 /** A request that reached the in-process app. */
 export interface ReachedRequest {
