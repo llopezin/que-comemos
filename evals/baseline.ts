@@ -5,7 +5,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { CaseSummary, Report, Route, Tags } from "./report";
-import { CHECK_LABELS, CRITERION_LABELS } from "./report";
+import { CHECK_LABELS, CRITERION_LABELS, fraction, seconds, usd } from "./report";
 import { hasBlankHumanScores, readReviewFile } from "./review";
 
 export const BASELINE_PATH = path.join("evals", "baseline.json");
@@ -236,18 +236,6 @@ export function renderComparison(comparison: Comparison): string {
   }
   lines.push("", "");
   return lines.join("\n");
-}
-
-function fraction(passed: number, runs: number): string {
-  return `${String(passed)}/${String(runs)}`;
-}
-
-function usd(value: number): string {
-  return `${value.toFixed(4)} USD`;
-}
-
-function seconds(ms: number): string {
-  return `${(ms / 1000).toFixed(2)} s`;
 }
 
 function percent(before: number, now: number): string {

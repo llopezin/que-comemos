@@ -500,7 +500,7 @@ describe("pnpm eval against the Baseline", () => {
 
       expect(await settle([], h.deps)).toBe(0);
 
-      expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.80 s → 1.00 s (+25 %)"]);
+      expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.8 s → 1.0 s (+25 %)"]);
     });
 
     it("raises none just under 25 %", async () => {
@@ -573,7 +573,7 @@ describe("pnpm eval against the Baseline", () => {
     expect(await settle(["--update-baseline"], h.deps)).toBe(0);
 
     expect(h.stdout()).toContain(`## Comparación con la Baseline \`${OLD_RUN_ID}\``);
-    expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.50 s → 1.00 s (+100 %)"]);
+    expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.5 s → 1.0 s (+100 %)"]);
     expect((await readBaseline()).runId).toBe(RUN_ID);
   });
 });
