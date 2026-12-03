@@ -1,4 +1,4 @@
-import { Fragment, useContext, useId, type SyntheticEvent } from "react";
+import { Fragment, useContext, useId, useState, type SyntheticEvent } from "react";
 import { checkAllergens } from "../shared/allergen-check";
 import { ALLERGEN_LABELS, type AllergenId, type AllergyProfile } from "../shared/allergens";
 import { PERSON_MESSAGE_MAX } from "../shared/chat-window";
@@ -7,6 +7,7 @@ import type { ShownRecipeCard } from "../shared/recipes";
 import type { Api } from "./api";
 import { RecipeCard } from "./RecipeCard";
 import { UsageLimitContext } from "./usage-limit";
+import { AddToShoppingListContext } from "./useShoppingList";
 import { useAdaptationChat, type AdaptationChat, type KeyedChatMessage } from "./useAdaptationChat";
 
 export interface RecipeWorkbenchProps {
@@ -22,6 +23,9 @@ export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) 
   const chat = useAdaptationChat(api, card, allergies);
   // A conflicting card is never shown, even after a mid-chat profile change.
   const { conflicts } = checkAllergens(chat.card, allergies);
+  const addToShoppingList = useContext(AddToShoppingListContext);
+  /** The card whose «Te falta» lines were last added: the confirmation shows only on it. */
+  const [addedFrom, setAddedFrom] = useState<ShownRecipeCard>();
   return (
     <div className="workbench">
       {conflicts.length > 0 ? (
@@ -29,7 +33,16 @@ export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) 
           {`Esta receta ya no encaja con tu perfil de alergias: contiene ${allergenList(conflicts)}. Pídele al chat que lo cambie o elige otra receta.`}
         </div>
       ) : (
-        <RecipeCard card={chat.card} highlights={chat.highlights} pending={chat.pending} />
+        <RecipeCard
+          card={chat.card}
+          highlights={chat.highlights}
+          pending={chat.pending}
+          onAddMissing={(missing) => {
+            addToShoppingList(chat.card.name, missing);
+            setAddedFrom(chat.card);
+          }}
+          added={addedFrom === chat.card}
+        />
       )}
       <AdaptationChatPanel chat={chat} />
     </div>
