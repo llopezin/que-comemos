@@ -7,6 +7,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { createAnthropicAiClient } from "./ai/anthropic-client";
+import { createGroqAiClient } from "./ai/groq-client";
 import { createAiClientFactory } from "./ai-client-factory";
 import { createApp } from "./app";
 import { loadProcessConfig } from "./env";
@@ -21,6 +22,9 @@ const random = Math.random;
 const tracerProvider = trace.getTracerProvider();
 const meterProvider = metrics.getMeterProvider();
 
+// What both real AI Client adapters are built with.
+const adapterDeps = { config, clock, random, tracerProvider, meterProvider, logger };
+
 const app = createApp({
   config,
   clock,
@@ -33,18 +37,8 @@ const app = createApp({
   fetch: globalThis.fetch,
   // The only place the real AI Clients are constructed. Tests never reach it.
   aiClientFactory: createAiClientFactory(config, {
-    anthropic: (apiKey) =>
-      createAnthropicAiClient(apiKey, {
-        config,
-        clock,
-        random,
-        tracerProvider,
-        meterProvider,
-        logger,
-      }),
-    groq: () => {
-      throw new Error("Groq adapter not built yet");
-    },
+    anthropic: (apiKey) => createAnthropicAiClient(apiKey, adapterDeps),
+    groq: (apiKey) => createGroqAiClient(apiKey, { ...adapterDeps, fetch: globalThis.fetch }),
   }),
 });
 

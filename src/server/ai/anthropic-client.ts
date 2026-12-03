@@ -33,6 +33,7 @@ import {
 import { ATTR, createGenAiInstruments, TELEMETRY_SCOPE } from "./genai-telemetry";
 import * as adaptation from "./prompts/adaptation";
 import * as recipes from "./prompts/recipes";
+import { repairOf } from "./repair";
 import { RECIPES_OUTPUT_SCHEMA } from "./wire-schema";
 
 export interface AnthropicAiClientDeps {
@@ -73,16 +74,6 @@ export function createAnthropicAiClient(apiKey: string, deps: AnthropicAiClientD
 interface Adapter extends CallLoop {
   anthropic: Anthropic;
   config: Config;
-}
-
-/** The attempt kind, derived from the input. A regeneration's correction call keeps its own label. */
-type Repair = "initial" | "correction" | "regeneration" | "regeneration_correction";
-
-function repairOf(input: ProposeRecipesInput): Repair {
-  const regeneration = input.avoidAllergens !== undefined && input.avoidAllergens.length > 0;
-  if (input.correction !== undefined)
-    return regeneration ? "regeneration_correction" : "correction";
-  return regeneration ? "regeneration" : "initial";
 }
 
 async function* proposeRecipes(
