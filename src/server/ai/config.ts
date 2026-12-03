@@ -9,6 +9,12 @@ export interface AiConfig {
   /** Covers thinking plus the answer: 4 cards and a thinking spike. */
   recipesMaxTokens: number;
   recipesEffort: Effort;
+  /** The model that adapts a recipe in the Adaptation Chat. Env: ADAPTATION_MODEL. */
+  adaptationModel: string;
+  /** One short reply plus one complete card in `update_recipe`. */
+  adaptationMaxTokens: number;
+  adaptationEffort: Effort;
+  /** Shared by both routes. */
   retry: RetryConfig;
 }
 
@@ -43,7 +49,7 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 
 /**
  * The shortest prefix each model caches, in tokens. Every model that may serve
- * the recipes route, challengers included: a shorter `system` silently doesn't cache.
+ * either route, challengers included: a shorter `system` silently doesn't cache.
  */
 export const CACHE_MINIMUM_TOKENS: Readonly<Record<string, number>> = {
   "claude-sonnet-5-5": 512,
@@ -51,12 +57,13 @@ export const CACHE_MINIMUM_TOKENS: Readonly<Record<string, number>> = {
 };
 
 export function loadAiConfig(env: Readonly<Record<string, string | undefined>>): AiConfig {
-  const recipesModel = env.RECIPES_MODEL?.trim();
   return {
-    recipesModel:
-      recipesModel === undefined || recipesModel === "" ? "claude-sonnet-5-5" : recipesModel,
+    recipesModel: modelFromEnv(env.RECIPES_MODEL, "claude-sonnet-5-5"),
     recipesMaxTokens: 6000,
     recipesEffort: "low",
+    adaptationModel: modelFromEnv(env.ADAPTATION_MODEL, "claude-haiku-5-5"),
+    adaptationMaxTokens: 3000,
+    adaptationEffort: "low",
     retry: {
       maxAttempts: 3,
       backoffBaseMs: 1000,
@@ -66,4 +73,10 @@ export function loadAiConfig(env: Readonly<Record<string, string | undefined>>):
       stallTimeoutMs: 30_000,
     },
   };
+}
+
+/** The env's model id, or the default when it is unset or blank. */
+function modelFromEnv(value: string | undefined, fallback: string): string {
+  const model = value?.trim();
+  return model === undefined || model === "" ? fallback : model;
 }
