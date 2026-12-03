@@ -1,15 +1,21 @@
 import type { ProposalsOutcome } from "./api";
+import { Loading } from "./Loading";
 import { ProposalBrowser } from "./ProposalBrowser";
 import type { ProposalsState } from "./useProposals";
 
+export interface ProposalsViewProps {
+  state: ProposalsState;
+  /** Detener. */
+  onStop: () => void;
+}
+
 /** The main area's proposals: what the last request ended in. */
-export function ProposalsView({ state }: { state: ProposalsState }) {
+export function ProposalsView({ state, onStop }: ProposalsViewProps) {
   switch (state.status) {
     case "idle":
       return null;
     case "loading":
-      // Skeleton mini-cards, the elapsed counter and Detener land here.
-      return <p aria-busy="true">Buscando recetas…</p>;
+      return <Loading key={state.request} onStop={onStop} />;
     case "settled":
       return <Outcome outcome={state.outcome} />;
   }

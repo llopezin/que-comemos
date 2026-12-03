@@ -3,7 +3,7 @@
 // its own scenario below the success one.
 import type { AllergyProfile } from "../../src/shared/allergens";
 import type { ModelOutput, ModelRecipeCard } from "../../src/shared/recipes";
-import { done, output, type Script } from "./fake-ai-client";
+import { done, hangUntilAbort, output, type Script } from "./fake-ai-client";
 
 // --- Fixture profiles ------------------------------------------------------
 
@@ -87,4 +87,11 @@ export const success = {
       done(),
     ],
   ],
+} satisfies ProposalsScenario;
+
+/** Row 2, latency: the AI Client never answers, until the caller aborts. */
+export const hangs = {
+  ingredients: "garbanzos, espinacas, ajo",
+  allergies: profiles.none,
+  scripts: [[hangUntilAbort()]],
 } satisfies ProposalsScenario;

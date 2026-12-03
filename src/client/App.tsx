@@ -133,7 +133,12 @@ export function App({ api }: AppProps) {
             onDismiss={closeAllergyPrompt}
           />
         )}
-        <ProposalsView state={proposals.state} />
+        <ProposalsView
+          state={proposals.state}
+          onStop={() => {
+            proposals.stop();
+          }}
+        />
       </main>
     </div>
   );
