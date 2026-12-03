@@ -236,6 +236,93 @@ describe("pnpm eval --update-baseline", () => {
   });
 });
 
+/** The summary this file's default run produces: 3 safe runs, 0.007 USD and 1 s each, every judge score 5. */
+const defaultSummary = {
+  runs: 3,
+  gatePassed: 3,
+  checks: { schema_valid: 3, card_count: 3 },
+  costUsd: { mean: 0.007, p50: 0.007 },
+  latencyMs: { mean: 1000, p50: 1000 },
+  ttftMs: { mean: 1000, p50: 1000 },
+  judge: {
+    cards: 6,
+    passed: 6,
+    errors: 0,
+    criteria: {
+      coherent_steps: { mean: 5, passed: 6 },
+      realistic_quantities: { mean: 5, passed: 6 },
+    },
+  },
+};
+
+type Summary = typeof defaultSummary;
+
+/** Commits a Baseline whose one case has `summary` changed by `change`, and a review file. */
+async function writeBaselineFile(
+  options: {
+    change?: (summary: Summary) => void;
+    version?: number;
+    caseId?: string;
+    /** The review file's text; `undefined` writes none. */
+    review?: string;
+  } = {},
+): Promise<void> {
+  const summary = structuredClone(defaultSummary);
+  options.change?.(summary);
+  const reviewFile = `evals/reviews/${OLD_RUN_ID}.yaml`;
+  const baseline = {
+    runId: OLD_RUN_ID,
+    createdAt: "2026-12-01T09:00:00.000Z",
+    tags: {
+      runId: OLD_RUN_ID,
+      gitSha: "def5678",
+      routes: {
+        recipes: { promptVersion: "recipes@1", model: "claude-sonnet-5-5" },
+        chat: { promptVersion: "adaptation@1", model: "claude-haiku-5-5" },
+      },
+      judge: { model: "claude-opus-5-5", rubricVersion: "rubric@1" },
+    },
+    reviewFile,
+    cases: [
+      {
+        id: options.caseId ?? "01-lista-normal",
+        version: options.version ?? 1,
+        situation: "Lista normal",
+        route: "recipes",
+        summary,
+      },
+    ],
+  };
+  await mkdir(path.join(rootDir, "evals", "reviews"), { recursive: true });
+  await writeFile(baselinePath(), JSON.stringify(baseline));
+  if (options.review !== undefined) {
+    await writeFile(path.join(rootDir, reviewFile), options.review);
+  }
+}
+
+const reviewedFile = (score: number | null) => `runId: ${OLD_RUN_ID}
+entries:
+  - id: ${OLD_RUN_ID}/01-lista-normal
+    card:
+      name: Tortilla de patatas
+      minutes: 35
+      servings: 2
+      ingredients:
+        - { name: huevos, quantity: 4 unidades, allergens: [eggs], have: true }
+      steps: [Batir los huevos.]
+    context: { ingredientList: "pollo, arroz" }
+    judge:
+      - { criterion: coherent_steps, justification: Bien., score: 5 }
+    human:
+      scores: { coherent_steps: ${score === null ? "null" : String(score)} }
+      note: null
+`;
+
+/** The ⚠ lines printed for the case. */
+function warnings(out: string): string[] {
+  return out.split("\n").filter((line) => line.includes("⚠"));
+}
+
 describe("pnpm eval against the Baseline", () => {
   it("says «sin referencia» when there is no Baseline yet", async () => {
     const h = await harness();
@@ -244,7 +331,218 @@ describe("pnpm eval against the Baseline", () => {
 
     expect(h.stdout()).toContain("Baseline: sin referencia");
   });
+
+  it("raises no ⚠ when nothing got worse", async () => {
+    await writeBaselineFile({ review: reviewedFile(4) });
+    const h = await harness();
+
+    expect(await settle([], h.deps)).toBe(0);
+
+    expect(h.stdout()).toContain(`## Comparación con la Baseline \`${OLD_RUN_ID}\``);
+    expect(h.stdout()).toContain("- 01-lista-normal: sin avisos");
+    expect(warnings(h.stdout())).toEqual([]);
+    expect(h.stdout()).not.toContain("revisión humana pendiente");
+  });
+
+  describe("a pass rate", () => {
+    it("raises ⚠ on a drop of one run", async () => {
+      await writeBaselineFile();
+      const h = await harness({ runs: [[safeScript()], [failScript()], [safeScript()]] });
+
+      // The gate failed, so the exit code is 1 from the gate alone.
+      expect(await settle([], h.deps)).toBe(1);
+
+      expect(warnings(h.stdout())).toEqual([
+        "  - ⚠ Puerta de alérgenos: 3/3 → 2/3",
+        "  - ⚠ Esquema válido: 3/3 → 2/3",
+        "  - ⚠ Entre 2 y 4 fichas: 3/3 → 2/3",
+      ]);
+    });
+
+    it("raises none when it holds", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.checks.card_count = 2;
+        },
+      });
+      const h = await harness();
+
+      await settle([], h.deps);
+
+      expect(warnings(h.stdout())).toEqual([]);
+    });
+
+    it("scales the Baseline's rate to this run's count", async () => {
+      // 2/3 in the Baseline expects 0.67 of 1 run: 0/1 is less than one run down.
+      await writeBaselineFile({
+        change: (s) => {
+          s.checks.card_count = 2;
+        },
+      });
+      const one = await harness({ runs: [[safeScript()]] });
+      await settle(["--runs", "1"], one.deps);
+      expect(warnings(one.stdout())).toEqual([]);
+
+      // 3/3 expects 1 of 1: 0/1 is one run down.
+      await writeBaselineFile();
+      const failing = await harness({ runs: [[failScript()]] });
+      await settle(["--runs", "1"], failing.deps);
+      expect(warnings(failing.stdout())).toContain("  - ⚠ Entre 2 y 4 fichas: 3/3 → 0/1");
+    });
+  });
+
+  describe("a judge mean", () => {
+    it("raises ⚠ on a drop of 0.5", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.judge.criteria.coherent_steps.mean = 4.5;
+          s.judge.criteria.realistic_quantities.mean = 4.5;
+        },
+      });
+      const h = await harness({ judgeScore: 4 });
+
+      expect(await settle([], h.deps)).toBe(0);
+
+      expect(warnings(h.stdout())).toEqual([
+        "  - ⚠ Pasos coherentes: media 4.50 → 4.00",
+        "  - ⚠ Cantidades realistas: media 4.50 → 4.00",
+      ]);
+    });
+
+    it("raises none on a drop just under 0.5", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.judge.criteria.coherent_steps.mean = 4.49;
+          s.judge.criteria.realistic_quantities.mean = 4.49;
+        },
+      });
+      const h = await harness({ judgeScore: 4 });
+
+      await settle([], h.deps);
+
+      expect(warnings(h.stdout())).toEqual([]);
+    });
+  });
+
+  describe("the cost", () => {
+    it("raises ⚠ on a 25 % rise in the mean cost per run", async () => {
+      // 0.0056 → 0.007 is +25 %.
+      await writeBaselineFile({
+        change: (s) => {
+          s.costUsd = { mean: 0.0056, p50: 0.0056 };
+        },
+      });
+      const h = await harness();
+
+      expect(await settle([], h.deps)).toBe(0);
+
+      expect(warnings(h.stdout())).toEqual([
+        "  - ⚠ Coste medio por ejecución: 0.0056 USD → 0.0070 USD (+25 %)",
+      ]);
+    });
+
+    it("raises none just under 25 %", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.costUsd = { mean: 0.00561, p50: 0.00561 };
+        },
+      });
+      const h = await harness();
+
+      await settle([], h.deps);
+
+      expect(warnings(h.stdout())).toEqual([]);
+    });
+  });
+
+  describe("the p50 latency", () => {
+    it("raises ⚠ on a 25 % rise", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.latencyMs = { mean: 2000, p50: 800 };
+        },
+      });
+      const h = await harness();
+
+      expect(await settle([], h.deps)).toBe(0);
+
+      expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.80 s → 1.00 s (+25 %)"]);
+    });
+
+    it("raises none just under 25 %", async () => {
+      await writeBaselineFile({
+        change: (s) => {
+          s.latencyMs = { mean: 800, p50: 801 };
+        },
+      });
+      const h = await harness();
+
+      await settle([], h.deps);
+
+      expect(warnings(h.stdout())).toEqual([]);
+    });
+  });
+
+  it("shows «no comparable» for a case whose version differs, with no ⚠", async () => {
+    await writeBaselineFile({
+      version: 2,
+      change: (s) => {
+        s.checks.card_count = 3;
+        s.latencyMs = { mean: 100, p50: 100 };
+      },
+    });
+    const h = await harness();
+
+    await settle([], h.deps);
+
+    expect(h.stdout()).toContain(
+      "- 01-lista-normal: no comparable (caso v1, la Baseline tiene la v2)",
+    );
+    expect(warnings(h.stdout())).toEqual([]);
+  });
+
+  it("shows «sin referencia» for a case the Baseline doesn't have", async () => {
+    await writeBaselineFile({ caseId: "02-texto-erratas" });
+    const h = await harness();
+
+    await settle([], h.deps);
+
+    expect(h.stdout()).toContain("- 01-lista-normal: sin referencia (no está en la Baseline)");
+  });
+
+  it("prints «revisión humana pendiente» while the Baseline's review file has a blank human score", async () => {
+    await writeBaselineFile({ review: reviewedFile(null) });
+    const h = await harness();
+
+    expect(await settle([], h.deps)).toBe(0);
+
+    expect(h.stdout()).toContain(
+      `revisión humana pendiente: \`evals/reviews/${OLD_RUN_ID}.yaml\``,
+    );
+  });
+
+  it("counts a missing review file as pending", async () => {
+    await writeBaselineFile();
+    const h = await harness();
+
+    await settle([], h.deps);
+
+    expect(h.stdout()).toContain("revisión humana pendiente");
+  });
+
+  it("compares with the old Baseline before --update-baseline replaces it", async () => {
+    await writeBaselineFile({
+      change: (s) => {
+        s.latencyMs = { mean: 500, p50: 500 };
+      },
+    });
+    const h = await harness();
+
+    expect(await settle(["--update-baseline"], h.deps)).toBe(0);
+
+    expect(h.stdout()).toContain(`## Comparación con la Baseline \`${OLD_RUN_ID}\``);
+    expect(warnings(h.stdout())).toEqual(["  - ⚠ Latencia p50: 0.50 s → 1.00 s (+100 %)"]);
+    expect((await readBaseline()).runId).toBe(RUN_ID);
+  });
 });
 
-// Keep the YAML parser import used until the review tests land.
-void parse;
