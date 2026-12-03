@@ -110,4 +110,23 @@ describe("the loading state (row 2), on fake time", () => {
     expect(screen.queryByText(SLOW)).toBeNull();
     expect(list().value).toBe(hangs.ingredients);
   });
+
+  it("restarts the count when Proponer is pressed again while loading", async () => {
+    const ai = createFakeAiClient([...hangs.scripts, ...hangs.scripts]);
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    renderApp({ deps: { aiClientFactory: () => ai } });
+    fireEvent.change(list(), { target: { value: hangs.ingredients } });
+    fireEvent.click(proponer());
+    await wait(21_000);
+    screen.getByText(SLOW);
+
+    fireEvent.click(proponer());
+    await wait(0);
+
+    screen.getByText("0 s");
+    expect(screen.queryByText(SLOW)).toBeNull();
+    expect(ai.calls[0]?.signal.aborted).toBe(true);
+  });
 });

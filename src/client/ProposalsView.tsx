@@ -15,7 +15,7 @@ export function ProposalsView({ state, onStop }: ProposalsViewProps) {
     case "idle":
       return null;
     case "loading":
-      return <Loading onStop={onStop} />;
+      return <Loading key={state.request} onStop={onStop} />;
     case "settled":
       return <Outcome outcome={state.outcome} />;
   }
