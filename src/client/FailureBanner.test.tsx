@@ -29,10 +29,10 @@ const list = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Lo 
 const proponer = () => screen.getByRole("button", { name: "Proponer" });
 
 async function proposeList() {
-  const user = userEvent.setup();
-  await user.type(list(), LIST);
-  await user.click(proponer());
-  return user;
+  const person = userEvent.setup();
+  await person.type(list(), LIST);
+  await person.click(proponer());
+  return person;
 }
 
 /** The red banner holding `text`, once it shows. */
@@ -89,10 +89,10 @@ describe("the red banner, with Reintentar (rows 3, 4 and 6)", () => {
   it("re-sends the current list on Reintentar and shows the proposals", async () => {
     const { ai } = renderWithAi([...aiClientFailure("overloaded").scripts, ...success.scripts]);
 
-    const user = await proposeList();
+    const person = await proposeList();
     const banner = await findBanner(OVERLOADED);
-    await user.type(list(), ", arroz");
-    await user.click(within(banner).getByRole("button", { name: "Reintentar" }));
+    await person.type(list(), ", arroz");
+    await person.click(within(banner).getByRole("button", { name: "Reintentar" }));
 
     await screen.findByRole("list", { name: "Propuestas" });
     expect(ai.calls).toMatchObject([
@@ -108,13 +108,13 @@ describe("the red banner on a refusal (row 8)", () => {
   it("shows without Reintentar, keeps the list and leaves Proponer working", async () => {
     const { ai } = renderWithAi([...refusal.scripts, ...success.scripts]);
 
-    const user = await proposeList();
+    const person = await proposeList();
 
     const banner = await findBanner(REFUSAL);
     expect(within(banner).queryByRole("button", { name: "Reintentar" })).toBeNull();
     expect(list().value).toBe(LIST);
 
-    await user.click(proponer());
+    await person.click(proponer());
     await screen.findByRole("list", { name: "Propuestas" });
     expect(ai.calls).toHaveLength(2);
   });
@@ -132,11 +132,11 @@ describe("the generic red banner", () => {
       },
     });
 
-    const user = await proposeList();
+    const person = await proposeList();
     const banner = await findBanner(GENERIC);
     expect(list().value).toBe(LIST);
 
-    await user.click(within(banner).getByRole("button", { name: "Reintentar" }));
+    await person.click(within(banner).getByRole("button", { name: "Reintentar" }));
     await findBanner(GENERIC);
     expect(builds).toBe(2);
   });
@@ -146,12 +146,12 @@ describe("the generic red banner", () => {
       network: failProposals(1, () => Promise.reject(new TypeError("fetch failed"))),
     });
 
-    const user = await proposeList();
+    const person = await proposeList();
     const banner = await findBanner(GENERIC);
     expect(list().value).toBe(LIST);
     expect(ai.calls).toHaveLength(0);
 
-    await user.click(within(banner).getByRole("button", { name: "Reintentar" }));
+    await person.click(within(banner).getByRole("button", { name: "Reintentar" }));
     await screen.findByRole("list", { name: "Propuestas" });
     expect(ai.calls).toHaveLength(1);
   });
