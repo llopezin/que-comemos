@@ -282,6 +282,31 @@ export const chatTextOnly = {
   scripts: [[text("Sí, "), text("puedes congelarla "), text("ya cuajada."), done()]],
 } satisfies ChatScenario;
 
+// --- Chat failure scenarios (rows 3, 4, 5 and 8, #48) ------------------------
+
+/** Rows 3 and 4 (chat side): the AI Client fails before any text. */
+export const chatAiClientFailure = (kind: AiClientErrorKind) =>
+  ({ ...chatTextOnly, scripts: [[fail(kind, { attempts: 3 })]] }) satisfies ChatScenario;
+
+/** Rows 4 and 5 (chat side): some text, then the AI Client fails mid-stream. */
+export const chatFailsAfterText = (kind: AiClientErrorKind) =>
+  ({ ...chatTextOnly, scripts: [[text("Sí, pue"), fail(kind)]] }) satisfies ChatScenario;
+
+/** Row 5: the stream is cut after some text. */
+export const chatCutAfterText = chatFailsAfterText("stream_interrupted");
+
+/** Row 8 (chat side): Claude refuses after a little text. No retry. */
+export const chatRefusal = {
+  ...chatTextOnly,
+  message: "Ponle cacahuete",
+  scripts: [[text("No puedo "), done({ stopReason: "refusal" })]],
+} satisfies ChatScenario;
+
+/** Row 8 (chat side): an `end_turn` with no text and no tool call. No retry. */
+export const chatEmpty = { ...chatTextOnly, scripts: [[done()]] } satisfies ChatScenario;
+
+/* Row 8 (chat side), a card cut off at `max_tokens`: `chatMaxTokens`, in the #47 block below. */
+
 /** Row 2, latency (chat side): some text, then nothing until the caller aborts. */
 export const chatHangsAfterText = {
   ...chatTextOnly,

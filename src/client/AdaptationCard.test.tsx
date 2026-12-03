@@ -159,6 +159,9 @@ describe("a change that isn't applied (rows 6 and 7)", () => {
     await sendMessage(person, "déjalo");
 
     await within(chat()).findByText("Vale.");
+    // Reintentar is offered only on the latest entry: the older message loses it.
+    within(chat()).getByText(/la ficha nueva llegó incompleta/);
+    expect(within(chat()).queryByRole("button", { name: "Reintentar" })).toBeNull();
     expect(chatCalls(ai.calls)[2]?.input.window).toEqual([
       { role: "person", text: "para 4 personas" },
       { role: "assistant", text: "La paso a 4 raciones.", notApplied: "invalid_output" },

@@ -9,8 +9,11 @@ import {
   type NotAppliedReason,
 } from "../shared/chat-window";
 
-/** How far a reply got. Stopped and cut replies are incomplete. */
-export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut";
+/**
+ * How far a reply got. Stopped and cut replies are incomplete. A failed reply
+ * is the text that came before the turn failed: an app message follows it.
+ */
+export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut" | "failed";
 
 export type ChatMessage =
   | { role: "person"; text: string }
@@ -22,8 +25,11 @@ export type ChatMessage =
       /** The Allergen Check's conflicts when `notApplied` is `allergen`. Never sent to Claude. */
       conflicts?: readonly AllergenId[];
     }
-  /** A message from the app itself, e.g. a failure. Never sent to Claude. */
-  | { role: "app"; text: string };
+  /**
+   * A message from the app itself, e.g. a failure. Never sent to Claude.
+   * `retry`: it offers Reintentar, which re-sends the message it follows.
+   */
+  | { role: "app"; text: string; retry?: boolean };
 
 /**
  * The window for the next turn, from the thread before the message being

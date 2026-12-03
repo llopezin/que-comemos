@@ -8,6 +8,7 @@ import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
 import { ProposalsView } from "./ProposalsView";
 import { useAllergyProfile } from "./useAllergyProfile";
+import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
 
 export interface AppProps {
@@ -23,7 +24,10 @@ export function App({ api }: AppProps) {
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const listField = useRef<HTMLTextAreaElement>(null);
-  const limited = useUntil(usageLimitResetAt(proposals.state));
+  /** When our usage limit lets the Person send again, if a chat turn hit it. */
+  const [chatResetAt, setChatResetAt] = useState<string>();
+  const limited = useUntil(later(usageLimitResetAt(proposals.state), chatResetAt));
+  const usageLimit: UsageLimit = { limited, reportChatLimit: setChatResetAt };
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
   const profileSectionId = useId();
@@ -163,18 +167,20 @@ export function App({ api }: AppProps) {
             onDismiss={skipAllergyPrompt}
           />
         )}
-        <ProposalsView
-          state={proposals.state}
-          onStop={() => {
-            proposals.stop();
-          }}
-          onRetry={propose}
-          onEditList={() => {
-            listField.current?.focus();
-          }}
-          api={api}
-          allergies={allergies}
-        />
+        <UsageLimitContext value={usageLimit}>
+          <ProposalsView
+            state={proposals.state}
+            onStop={() => {
+              proposals.stop();
+            }}
+            onRetry={propose}
+            onEditList={() => {
+              listField.current?.focus();
+            }}
+            api={api}
+            allergies={allergies}
+          />
+        </UsageLimitContext>
       </main>
     </div>
   );
@@ -196,27 +202,6 @@ function usageLimitResetAt(state: ProposalsState): string | undefined {
   return state.status === "settled" && state.outcome.type === "usage_limit"
     ? state.outcome.resetAt
     : undefined;
-}
-
-/** Whether the clock is still before `until` (an ISO time). Re-renders when it passes. */
-function useUntil(until: string | undefined): boolean {
-  /** The last `until` the clock has passed. */
-  const [passed, setPassed] = useState<string>();
-
-  useEffect(() => {
-    if (until === undefined) return;
-    const timer = setTimeout(
-      () => {
-        setPassed(until);
-      },
-      Math.max(0, Date.parse(until) - Date.now()),
-    );
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [until]);
-
-  return until !== undefined && passed !== until;
 }
 
 /**

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { AllergyProfile } from "../shared/allergens";
 import { isBlank } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 import type { AdaptationsValidationError } from "../shared/adaptations";
 import type { Api } from "./api";
 import { diffCards, type CardDiff } from "./card-diff";
+import { failureMessage } from "./chat-failures";
 import { buildChatWindow, type ChatMessage } from "./chat-thread";
+import { UsageLimitContext } from "./usage-limit";
 
 /** A thread message with a stable id, for keys and updates. */
 export type ThreadMessage = ChatMessage & { id: number };
@@ -20,14 +22,19 @@ export interface AdaptationChat {
   thread: readonly ThreadMessage[];
   /** A reply is streaming: Enviar is «■ Detener». */
   streaming: boolean;
+  /** Our usage limit is hit: Enviar is disabled until `resetAt`. */
+  limited: boolean;
   /** The message field's text. Kept when a turn is refused with a 400. */
   draft: string;
   setDraft(draft: string): void;
-  /** Enviar: sends the draft as a new turn and clears the field. A blank draft isn't sent. */
+  /**
+   * Enviar: sends the draft as a new turn and clears the field. A blank draft
+   * isn't sent. A failed turn puts its message back in the field, if still empty.
+   */
   send(): void;
   /** Detener: aborts the reply in flight and keeps its text, marked stopped. */
   stop(): void;
-  /** Reintentar on an incomplete reply: re-sends the message it answered. */
+  /** Reintentar on an incomplete reply or a failure: re-sends the message it answered. */
   retry(replyId: number): void;
   /** The server's 400 on the last turn, with the message it refused (now back in the field). */
   rejected: { message: string; error: AdaptationsValidationError } | undefined;
@@ -49,6 +56,7 @@ export function useAdaptationChat(
   const [rejected, setRejected] = useState<AdaptationChat["rejected"]>();
   const [pending, setPending] = useState(false);
   const [highlights, setHighlights] = useState<CardDiff>();
+  const { limited, reportChatLimit } = useContext(UsageLimitContext);
   const current = useRef<{ controller: AbortController; replyId: number }>(undefined);
   const nextId = useRef(0);
   const newId = () => ++nextId.current;
@@ -95,6 +103,23 @@ export function useAdaptationChat(
     setPending(false);
     setThread([...base, { id: replyId, role: "assistant", text: "", status: "streaming" }]);
     const isCurrent = () => current.current?.controller === controller;
+    /** The reply's text so far. */
+    let replyText = "";
+    /** The typed message is kept: back in the field, unless the Person typed another. */
+    const keepMessage = () => {
+      setDraft((typed) => (typed === "" ? message : typed));
+    };
+    /** The turn ends in an app message; the reply's text, if any, stays as failed. */
+    const failWith = (app: Extract<ChatMessage, { role: "app" }>) => {
+      const appId = newId();
+      setThread((messages) => [
+        ...messages.flatMap((m): ThreadMessage[] => {
+          if (m.id !== replyId || m.role !== "assistant") return [m];
+          return replyText === "" ? [] : [{ ...m, status: "failed" }];
+        }),
+        { ...app, id: appId },
+      ]);
+    };
 
     void api
       .adaptRecipe(
@@ -106,6 +131,7 @@ export function useAdaptationChat(
             setPending(true);
             return;
           }
+          replyText += event.delta;
           updateReply(replyId, (reply) => ({ ...reply, text: reply.text + event.delta }));
         },
       )
@@ -140,21 +166,34 @@ export function useAdaptationChat(
           case "aborted":
             updateReply(replyId, (reply) => ({ ...reply, status: "stopped" }));
             return;
-          // The failure states each get their own copy in "Chat failures, cuts
-          // and limits" (#48). Until then, the reply is marked as cut.
-          case "error":
           case "usage_limit":
-          case "unavailable":
+            // The turn never happened: the amber banner says why.
+            setThread((messages) => messages.filter((m) => m.id !== replyId && m.id !== addedId));
+            keepMessage();
+            reportChatLimit(outcome.resetAt);
+            return;
           case "cut":
+            // The partial text stays, marked cut, with Reintentar.
+            if (replyText !== "") {
+              updateReply(replyId, (reply) => ({ ...reply, status: "cut" }));
+              return;
+            }
+            // Nothing came through: as for a network error.
+            failWith(failureMessage({ type: "network" }));
+            keepMessage();
+            return;
+          case "error":
+          case "unavailable":
           case "network":
-            updateReply(replyId, (reply) => ({ ...reply, status: "cut" }));
+            failWith(failureMessage(outcome));
+            keepMessage();
             return;
         }
       });
   }
 
   function send() {
-    if (current.current !== undefined || isBlank(draft)) return;
+    if (current.current !== undefined || limited || isBlank(draft)) return;
     const person: ThreadMessage = { id: newId(), role: "person", text: draft };
     setDraft("");
     run(draft, thread, [...thread, person], person.id);
@@ -176,7 +215,9 @@ export function useAdaptationChat(
       (message, index) => index < replyAt && message.role === "person",
     );
     const person = thread[personAt];
-    if (person?.role !== "person") return;
+    if (person?.role !== "person" || limited) return;
+    // The kept message is being re-sent: it leaves the field.
+    if (draft === person.text) setDraft("");
     run(person.text, thread.slice(0, personAt), thread);
   }
 
@@ -188,6 +229,7 @@ export function useAdaptationChat(
     draft,
     setDraft,
     streaming: thread.some((m) => m.role === "assistant" && m.status === "streaming"),
+    limited,
     send,
     stop,
     retry,

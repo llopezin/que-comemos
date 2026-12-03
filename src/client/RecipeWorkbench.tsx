@@ -54,7 +54,8 @@ function NotAppliedMessage({
   onRetry,
 }: {
   message: Extract<ThreadMessage, { role: "assistant" }>;
-  onRetry: () => void;
+  /** Given only on the latest entry. */
+  onRetry: (() => void) | undefined;
 }) {
   if (message.notApplied === "allergen") {
     const conflicts = message.conflicts ?? [];
@@ -66,10 +67,13 @@ function NotAppliedMessage({
   }
   return (
     <p className="chat-app" role="alert">
-      <span>{INCOMPLETE_CARD}</span>{" "}
-      <button type="button" onClick={onRetry}>
-        Reintentar
-      </button>
+      <span>{INCOMPLETE_CARD}</span>
+      {onRetry !== undefined && (
+        <>
+          {" "}
+          <Retry onRetry={onRetry} />
+        </>
+      )}
     </p>
   );
 }
@@ -101,10 +105,14 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
   return (
     <section className="chat" aria-label="Adaptar la receta">
       <div role="log" aria-label="Chat de la receta" className="chat-thread">
-        {chat.thread.map((entry) => {
-          const retry = () => {
-            chat.retry(entry.id);
-          };
+        {chat.thread.map((entry, index) => {
+          // Only the latest entry can be retried: an older Reintentar would re-send a stale turn.
+          const retry =
+            index === chat.thread.length - 1
+              ? () => {
+                  chat.retry(entry.id);
+                }
+              : undefined;
           return (
             <Fragment key={entry.id}>
               <Bubble message={entry} onRetry={retry} />
@@ -148,7 +156,9 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
             ■ Detener
           </button>
         ) : (
-          <button type="submit">Enviar</button>
+          <button type="submit" disabled={chat.limited}>
+            Enviar
+          </button>
         )}
       </form>
     </section>
@@ -156,18 +166,25 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
 }
 
 /** One thread message, always as plain text: line breaks kept, never Markdown or HTML. */
-function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry: () => void }) {
+function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry?: () => void }) {
   switch (message.role) {
     case "person":
       return <div className="chat-bubble chat-person">{message.text}</div>;
     case "app":
-      return <div className="chat-app">{message.text}</div>;
+      return (
+        <div className="chat-app">
+          <p>{message.text}</p>
+          {message.retry === true && onRetry !== undefined && <Retry onRetry={onRetry} />}
+        </div>
+      );
     case "assistant": {
       const incomplete = message.status === "stopped" || message.status === "cut";
+      // A failed reply's text stays dashed; the app message after it says why.
+      const dashed = incomplete || message.status === "failed";
       return (
         <div
           className={
-            incomplete ? "chat-bubble chat-assistant chat-incomplete" : "chat-bubble chat-assistant"
+            dashed ? "chat-bubble chat-assistant chat-incomplete" : "chat-bubble chat-assistant"
           }
         >
           <p className="chat-text">
@@ -180,14 +197,25 @@ function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry: () => v
           </p>
           {incomplete && (
             <p className="chat-incomplete-note">
-              <span>{message.status === "stopped" ? STOPPED : CUT}</span>{" "}
-              <button type="button" onClick={onRetry}>
-                Reintentar
-              </button>
+              <span>{message.status === "stopped" ? STOPPED : CUT}</span>
+              {onRetry !== undefined && (
+                <>
+                  {" "}
+                  <Retry onRetry={onRetry} />
+                </>
+              )}
             </p>
           )}
         </div>
       );
     }
   }
+}
+
+function Retry({ onRetry }: { onRetry: () => void }) {
+  return (
+    <button type="button" onClick={onRetry}>
+      Reintentar
+    </button>
+  );
 }
