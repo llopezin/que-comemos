@@ -19,6 +19,7 @@ import { loadConfig } from "../server/config";
 import type { AppDeps } from "../server/deps";
 import { ADAPTATIONS_PATH } from "../shared/adaptations";
 import { PROPOSALS_PATH } from "../shared/proposals";
+import { FAVOURITES_KEY } from "./favourites-storage";
 
 const PERSON_COPY = "Has llegado al límite de uso de hoy. Vuelve a partir de las 00:00.";
 const IP_COPY = "Demasiadas peticiones seguidas; espera unos minutos.";
@@ -154,6 +155,7 @@ describe("a Person at their Usage Limit", () => {
     expect(enviar().disabled).toBe(false);
     expect(reintentar.disabled).toBe(false);
     expect(screen.queryByText(PERSON_COPY)).toBeNull();
+    expect(chatPosts()).toHaveLength(2);
   });
 
   it("keeps the shopping list and Favourites fully usable", async () => {
@@ -233,6 +235,41 @@ describe("a Person at their Usage Limit", () => {
     screen.getByText(PERSON_COPY);
     expect(enviar().disabled).toBe(true);
     expect(proponer().disabled).toBe(true);
+  });
+
+  it("disables the failed proposals' Reintentar too, and never sends it", async () => {
+    // A stored Favourite to chat on, and a proposal that fails having spent the day.
+    const tortilla = { ...cards.tortilla, allergens: ["eggs"] };
+    localStorage.setItem(
+      FAVOURITES_KEY,
+      JSON.stringify([{ id: "fav-1", savedAt: "2026-01-14T10:00:00.000Z", card: tortilla }]),
+    );
+    const { requests } = renderWithBudget(0.25, [
+      [fail("overloaded", { usage: { ...SPENDS_THE_DAY, outputTokens: 30_000 }, attempts: 3 })],
+    ]);
+    const proposalPosts = () =>
+      requests.filter((r) => r.method === "POST" && r.path === PROPOSALS_PATH);
+    await person.type(list(), "huevos");
+    await person.click(proponer());
+    await screen.findByRole("button", { name: "Reintentar" });
+
+    await person.click(favouritesChip());
+    await person.click(
+      within(panel("Favoritas")).getByRole("button", { name: "Abrir Tortilla de patatas" }),
+    );
+    await sendMessage("¿Puedo congelarla?");
+    await screen.findByText(PERSON_COPY);
+    await person.click(screen.getByRole("button", { name: "Volver" }));
+
+    const reintentar = screen.getByRole<HTMLButtonElement>("button", { name: "Reintentar" });
+    expect(reintentar.disabled).toBe(true);
+    await person.click(reintentar);
+    expect(proposalPosts()).toHaveLength(1);
+
+    advanceTo(NEXT_MIDNIGHT);
+
+    expect(reintentar.disabled).toBe(false);
+    expect(proposalPosts()).toHaveLength(1);
   });
 });
 

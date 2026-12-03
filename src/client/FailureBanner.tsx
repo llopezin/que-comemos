@@ -1,5 +1,7 @@
 import type { ProposalsErrorKind } from "../shared/proposals";
+import { useContext } from "react";
 import type { ProposalsOutcome } from "./api";
+import { UsageLimitContext } from "./usage-limit";
 
 /** The proposals outcomes that end in a red banner. */
 export type Failure =
@@ -42,11 +44,13 @@ const ERROR_COPY: Record<ProposalsErrorKind, BannerCopy> = {
 /** The red banner at the top of the main area when a proposal fails. The list is always kept. */
 export function FailureBanner({ failure, onRetry }: { failure: Failure; onRetry: () => void }) {
   const copy = failure.type === "error" ? ERROR_COPY[failure.kind] : GENERIC;
+  /** Disabled, as Proponer is, while our usage limit is hit. */
+  const { active } = useContext(UsageLimitContext);
   return (
     <div role="alert" className="banner banner-red">
       <p>{copy.message}</p>
       {copy.retry && (
-        <button type="button" onClick={onRetry}>
+        <button type="button" onClick={onRetry} disabled={active !== undefined}>
           Reintentar
         </button>
       )}
