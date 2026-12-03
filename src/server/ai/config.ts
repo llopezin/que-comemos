@@ -31,6 +31,8 @@ export interface RetryConfig {
   firstByteTimeoutMs: number;
   /** The longest gap between upstream SSE events once the stream has started. */
   stallTimeoutMs: number;
+  /** From sending a non-streamed request to its whole response. */
+  nonStreamTimeoutMs: number;
 }
 
 /** USD per million tokens. `cacheWrite` is the 5-minute TTL write. */
@@ -116,6 +118,7 @@ export function loadAiConfig(env: Readonly<Record<string, string | undefined>>):
       retryAfterCapMs: 10_000,
       firstByteTimeoutMs: 60_000,
       stallTimeoutMs: 30_000,
+      nonStreamTimeoutMs: 60_000,
     },
   };
 }

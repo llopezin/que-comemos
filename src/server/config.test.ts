@@ -3,10 +3,11 @@ import { MODEL_CATALOG } from "./ai/config";
 import { loadConfig } from "./config";
 
 describe("loadConfig", () => {
-  it("starts with no key and no OTLP endpoint", () => {
+  it("starts with no keys and no OTLP endpoint", () => {
     const config = loadConfig({});
 
     expect(config.anthropicApiKey).toBeUndefined();
+    expect(config.groqApiKey).toBeUndefined();
     expect(config.otlpEndpoint).toBeUndefined();
   });
 
@@ -17,11 +18,12 @@ describe("loadConfig", () => {
     expect(config.environment).toBe("development");
   });
 
-  it("reads port, environment, key and OTLP endpoint from the env", () => {
+  it("reads port, environment, keys and OTLP endpoint from the env", () => {
     const config = loadConfig({
       PORT: "4000",
       NODE_ENV: "production",
       ANTHROPIC_API_KEY: "sk-test",
+      GROQ_API_KEY: "gsk-test",
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://localhost:4318",
     });
 
@@ -29,6 +31,7 @@ describe("loadConfig", () => {
       port: 4000,
       environment: "production",
       anthropicApiKey: "sk-test",
+      groqApiKey: "gsk-test",
       otlpEndpoint: "http://localhost:4318",
       captureContent: false,
       ai: loadConfig({}).ai,
@@ -86,9 +89,14 @@ describe("loadConfig", () => {
   });
 
   it("treats empty strings as unset", () => {
-    const config = loadConfig({ ANTHROPIC_API_KEY: "", OTEL_EXPORTER_OTLP_ENDPOINT: "" });
+    const config = loadConfig({
+      ANTHROPIC_API_KEY: "",
+      GROQ_API_KEY: "  ",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "",
+    });
 
     expect(config.anthropicApiKey).toBeUndefined();
+    expect(config.groqApiKey).toBeUndefined();
     expect(config.otlpEndpoint).toBeUndefined();
   });
 

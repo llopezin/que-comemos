@@ -26,7 +26,7 @@ describe("the AI config", () => {
     expect(loadConfig({ ADAPTATION_MODEL: "  " }).ai.adaptationModel).toBe("claude-haiku-5-5");
   });
 
-  it("holds the retry numbers and timers, the first-byte timeout well above 20 s", () => {
+  it("holds the retry numbers and timers, the non-stream timeout at 60 s and the first-byte timeout well above 20 s", () => {
     const { retry } = loadConfig({}).ai;
     expect(retry).toEqual({
       maxAttempts: 3,
@@ -35,6 +35,7 @@ describe("the AI config", () => {
       retryAfterCapMs: 10_000,
       firstByteTimeoutMs: 60_000,
       stallTimeoutMs: 30_000,
+      nonStreamTimeoutMs: 60_000,
     });
     expect(retry.firstByteTimeoutMs).toBeGreaterThanOrEqual(2 * 20_000);
   });
