@@ -1,4 +1,5 @@
 import { DEFAULT_PORT } from "../shared/server";
+import { USAGE_LIMIT_TIME_ZONE } from "../shared/usage-limit";
 import { loadAiConfig, type AiConfig } from "./ai/config";
 
 export type Environment = "development" | "production" | "test";
@@ -30,7 +31,7 @@ export interface Config {
 export const DEFAULT_IP_FLOOR = { limit: 30, windowMs: 10 * 60 * 1000 } as const;
 
 /** $0.25 a day, the day starting at 00:00 Madrid time. */
-export const DEFAULT_USAGE_LIMIT = { dailyUsd: 0.25, timeZone: "Europe/Madrid" } as const;
+export const DEFAULT_USAGE_LIMIT = { dailyUsd: 0.25, timeZone: USAGE_LIMIT_TIME_ZONE } as const;
 
 export type Env = Readonly<Record<string, string | undefined>>;
 

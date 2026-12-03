@@ -2,6 +2,7 @@
 // banner, and Proponer, Enviar and Reintentar all disabled until `resetAt`.
 import { createContext, useEffect, useState } from "react";
 import type { UsageLimitError } from "../shared/proposals";
+import { USAGE_LIMIT_TIME_ZONE } from "../shared/usage-limit";
 
 /** A 429 of ours: which limit was hit, and when it lets the Person send again. */
 export type ActiveUsageLimit = Pick<UsageLimitError, "scope" | "resetAt">;
@@ -51,13 +52,13 @@ export function useUntil(limit: ActiveUsageLimit | undefined): ActiveUsageLimit 
   return until !== undefined && passed !== until ? limit : undefined;
 }
 
-/** `resetAt` as the Person reads it: HH:MM in Madrid, where the day's budget resets. */
+/** `resetAt` as the Person reads it: HH:MM in the zone where the day's budget resets. */
 export function resetClockTime(resetAt: string): string {
   return new Intl.DateTimeFormat("es-ES", {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    timeZone: "Europe/Madrid",
+    timeZone: USAGE_LIMIT_TIME_ZONE,
   }).format(new Date(resetAt));
 }
 
