@@ -18,7 +18,7 @@ export type NotAppliedReason = (typeof NOT_APPLIED_REASONS)[number];
 
 function textUpTo(max: number) {
   return z.string().refine((text) => codePointLength(text) <= max, {
-    message: `Too long: at most ${String(max)} characters`,
+    error: `Too long: at most ${String(max)} characters`,
   });
 }
 

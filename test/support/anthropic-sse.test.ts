@@ -57,7 +57,7 @@ describe("messageStreamBody", () => {
     expect(message.usage.output_tokens).toBe(30);
   });
 
-  it("can send a tool_use block's JSON that never parses", async () => {
+  it("can send a tool_use block's JSON that never parses", () => {
     const body = messageStreamBody({
       content: [{ type: "tool_use", name: "update_recipe", partialJson: ['{"name": "Tor'] }],
       stopReason: "max_tokens",
