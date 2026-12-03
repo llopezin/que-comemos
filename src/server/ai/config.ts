@@ -56,12 +56,19 @@ export const CACHE_MINIMUM_TOKENS: Readonly<Record<string, number>> = {
   "claude-haiku-5-5": 512,
 };
 
+/**
+ * Throws when a resolved model has no price, so the server refuses to start
+ * rather than leave the Usage Limit uncounted.
+ */
 export function loadAiConfig(env: Readonly<Record<string, string | undefined>>): AiConfig {
   return {
-    recipesModel: modelFromEnv(env.RECIPES_MODEL, "claude-sonnet-5-5"),
+    recipesModel: pricedModel("RECIPES_MODEL", modelFromEnv(env.RECIPES_MODEL, "claude-sonnet-5-5")),
     recipesMaxTokens: 6000,
     recipesEffort: "low",
-    adaptationModel: modelFromEnv(env.ADAPTATION_MODEL, "claude-haiku-5-5"),
+    adaptationModel: pricedModel(
+      "ADAPTATION_MODEL",
+      modelFromEnv(env.ADAPTATION_MODEL, "claude-haiku-5-5"),
+    ),
     adaptationMaxTokens: 3000,
     adaptationEffort: "low",
     retry: {
@@ -79,4 +86,13 @@ export function loadAiConfig(env: Readonly<Record<string, string | undefined>>):
 function modelFromEnv(value: string | undefined, fallback: string): string {
   const model = value?.trim();
   return model === undefined || model === "" ? fallback : model;
+}
+
+function pricedModel(envVar: string, model: string): string {
+  if (MODEL_PRICES[model] === undefined) {
+    throw new Error(
+      `${envVar} is "${model}", which has no price in MODEL_PRICES; add one so its cost counts toward the Usage Limit`,
+    );
+  }
+  return model;
 }
