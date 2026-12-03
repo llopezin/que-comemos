@@ -22,6 +22,7 @@ export function App({ api }: AppProps) {
   /** The list as last sent: the server's answer about it is shown only until it changes. */
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
+  const listField = useRef<HTMLTextAreaElement>(null);
   const limited = useUntil(usageLimitResetAt(proposals.state));
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
@@ -77,6 +78,7 @@ export function App({ api }: AppProps) {
               setEmptyListTried(false);
             }}
             onSubmit={propose}
+            fieldRef={listField}
             submitDisabled={limited}
             message={
               emptyListTried
@@ -139,6 +141,9 @@ export function App({ api }: AppProps) {
             proposals.stop();
           }}
           onRetry={propose}
+          onEditList={() => {
+            listField.current?.focus();
+          }}
         />
       </main>
     </div>

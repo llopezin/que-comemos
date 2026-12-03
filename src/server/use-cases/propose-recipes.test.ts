@@ -4,11 +4,16 @@ import { createTestMetrics, type TestMetrics } from "../../../test/support/metri
 import {
   cards,
   emptyThenValid,
+  injection,
   invalidThenValid,
   invalidTwice,
   maxTokens,
+  noSafeRecipes,
   refusal,
+  regeneratedAfterAllDiscarded,
+  someDiscarded,
   success,
+  unsafeCards,
   type ProposalsScenario,
 } from "../../../test/support/scenarios";
 import { proposeRecipes } from "./propose-recipes";
@@ -55,6 +60,30 @@ async function counterSum(metrics: TestMetrics, name: string): Promise<number> {
     if (typeof value === "number") sum += value;
   }
   return sum;
+}
+
+/** Starts the use case without awaiting it, for tests that need the signal or the metrics. */
+function start(scenario: ProposalsScenario) {
+  const { aiClient, metrics, deps } = setup(scenario.scripts);
+  const signal = new AbortController().signal;
+  const proposal = proposeRecipes(
+    deps,
+    { ingredientList: scenario.ingredients, allergyProfile: scenario.allergies },
+    signal,
+  );
+  return { aiClient, metrics, signal, proposal };
+}
+
+/** The data points of one metric, by name. */
+async function points(metrics: TestMetrics, name: string) {
+  const collected = await metrics.collect();
+  const metric = collected.scopeMetrics
+    .flatMap((scope) => scope.metrics)
+    .find((candidate) => candidate.descriptor.name === name);
+  return (metric?.dataPoints ?? []).map((point) => ({
+    value: point.value,
+    attributes: point.attributes,
+  }));
 }
 
 describe("proposeRecipes, success (row 1)", () => {
@@ -211,5 +240,176 @@ describe("proposeRecipes, AI Client failures (rows 2, 3 and 4)", () => {
     const { proposal } = await run({ ...success, scripts: [[fail("aborted")]] });
 
     expect(proposal.outcome).toEqual({ type: "aborted" });
+  });
+});
+
+describe("proposeRecipes, allergen-violating recipes (row 7)", () => {
+  it("discards the conflicting cards and counts them", async () => {
+    const { proposal } = start(someDiscarded);
+
+    expect((await proposal).outcome).toEqual({
+      type: "result",
+      discarded: 2,
+      cards: [{ ...cards.tortilla, allergens: ["eggs"] }],
+    });
+  });
+
+  it("shows each card with the full union, dictionary matches included", async () => {
+    const card = {
+      ...cards.tortilla,
+      ingredients: [
+        ...cards.tortilla.ingredients,
+        { name: "queso rallado", quantity: "30 g", allergens: [], have: false },
+      ],
+    };
+    const { proposal } = start({
+      ingredients: "huevos, patatas",
+      allergies: [],
+      scripts: [[output({ cards: [card, cards.revuelto] }), done()]],
+    });
+
+    const { outcome } = await proposal;
+    expect(outcome.type === "result" && outcome.cards[0]?.allergens).toEqual(["eggs", "milk"]);
+  });
+
+  it("drops a card the model obeyed an injected instruction for, even untagged", async () => {
+    const { proposal } = start(injection);
+
+    expect((await proposal).outcome).toEqual({
+      type: "result",
+      discarded: 1,
+      cards: [{ ...cards.arrozConTomate, allergens: ["eggs"] }],
+    });
+  });
+
+  it("regenerates once when every card was discarded, avoiding the conflicts", async () => {
+    const { aiClient, signal, proposal } = start(regeneratedAfterAllDiscarded);
+
+    expect((await proposal).outcome).toEqual({
+      type: "result",
+      discarded: 1,
+      cards: [
+        { ...cards.arrozConTomate, allergens: ["eggs"] },
+        { ...cards.tortilla, allergens: ["eggs"] },
+      ],
+    });
+    expect(aiClient.calls).toEqual([
+      {
+        method: "proposeRecipes",
+        input: {
+          ingredientList: regeneratedAfterAllDiscarded.ingredients,
+          allergyProfile: ["peanuts"],
+        },
+        signal,
+      },
+      {
+        method: "proposeRecipes",
+        input: {
+          ingredientList: regeneratedAfterAllDiscarded.ingredients,
+          allergyProfile: ["peanuts"],
+          avoidAllergens: ["peanuts"],
+        },
+        signal,
+      },
+    ]);
+  });
+
+  it("ends in no_safe_recipes when the regeneration is all unsafe too, with no third call", async () => {
+    const { aiClient, proposal } = start(noSafeRecipes);
+
+    expect((await proposal).outcome).toEqual({ type: "no_safe_recipes" });
+    expect(aiClient.calls).toHaveLength(2);
+    expect(aiClient.calls[1]).toMatchObject({ input: { avoidAllergens: ["peanuts", "milk"] } });
+  });
+
+  it("exposes the raw output of every call, from before the Allergen Check", async () => {
+    const { proposal } = start(noSafeRecipes);
+
+    expect((await proposal).rawOutputs).toEqual([
+      { cards: [unsafeCards.polloSatay, cards.revuelto] },
+      { cards: [unsafeCards.ensaladaCacahuete, cards.revuelto] },
+    ]);
+  });
+
+  it("ends in invalid_output when the regeneration's output is invalid", async () => {
+    const [allUnsafe] = regeneratedAfterAllDiscarded.scripts;
+    if (allUnsafe === undefined) throw new Error("no first script");
+    const { proposal } = start({
+      ...regeneratedAfterAllDiscarded,
+      scripts: [allUnsafe, [output({ cards: [] }), done()], [output({ cards: [] }), done()]],
+    });
+
+    expect((await proposal).outcome).toEqual({ type: "error", kind: "invalid_output" });
+  });
+
+  it("corrects an invalid regeneration once, keeping avoidAllergens, and counts only the final set", async () => {
+    const [allUnsafe, regenerated] = regeneratedAfterAllDiscarded.scripts;
+    if (allUnsafe === undefined || regenerated === undefined) throw new Error("no scripts");
+    const { aiClient, proposal } = await run({
+      ...regeneratedAfterAllDiscarded,
+      scripts: [allUnsafe, [output({ cards: [] }), done()], regenerated],
+    });
+
+    expect(proposal.outcome).toEqual({
+      type: "result",
+      discarded: 1,
+      cards: [
+        { ...cards.arrozConTomate, allergens: ["eggs"] },
+        { ...cards.tortilla, allergens: ["eggs"] },
+      ],
+    });
+    expect(aiClient.calls).toHaveLength(3);
+    expect(aiClient.calls[2]?.input).toMatchObject({
+      avoidAllergens: ["peanuts"],
+      correction: expect.any(String) as unknown,
+    });
+    expect(proposal.rawOutputs).toEqual([
+      { cards: [unsafeCards.polloSatay, unsafeCards.ensaladaCacahuete] },
+      { cards: [] },
+      { cards: [cards.arrozConTomate, unsafeCards.ensaladaCacahuete, cards.tortilla] },
+    ]);
+  });
+
+  it("returns the AI Client's failure kind when the regeneration fails, with every raw output", async () => {
+    const [allUnsafe] = regeneratedAfterAllDiscarded.scripts;
+    if (allUnsafe === undefined) throw new Error("no first script");
+    const { proposal } = await run({
+      ...regeneratedAfterAllDiscarded,
+      scripts: [allUnsafe, [fail("timeout")]],
+    });
+
+    expect(proposal.outcome).toEqual({ type: "ai_client_error", kind: "timeout" });
+    expect(proposal.rawOutputs).toEqual([
+      { cards: [unsafeCards.polloSatay, unsafeCards.ensaladaCacahuete] },
+    ]);
+  });
+
+  it("counts each discarded card, with no allergen attribute", async () => {
+    const { metrics, proposal } = start(noSafeRecipes);
+    await proposal;
+
+    expect(await points(metrics, "quecomemos.recipe.allergen_rejections")).toEqual([
+      { value: 4, attributes: {} },
+    ]);
+  });
+
+  it("counts unrecognised ingredients, with no term label", async () => {
+    const card = {
+      ...cards.tortilla,
+      ingredients: [
+        ...cards.tortilla.ingredients,
+        { name: "kombu", quantity: "1 tira", allergens: [], have: false },
+      ],
+    };
+    const { metrics, proposal } = start({
+      ingredients: "huevos, patatas",
+      allergies: [],
+      scripts: [[output({ cards: [card, cards.revuelto] }), done()]],
+    });
+    await proposal;
+
+    expect(await points(metrics, "quecomemos.recipe.unrecognised_ingredients")).toEqual([
+      { value: 1, attributes: {} },
+    ]);
   });
 });

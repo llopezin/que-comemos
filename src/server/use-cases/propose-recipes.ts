@@ -3,7 +3,8 @@
 // the raw output of every AI call alongside the outcome.
 import type { Counter, Meter } from "@opentelemetry/api";
 import type { z } from "zod";
-import { ALLERGEN_IDS, type AllergyProfile } from "../../shared/allergens";
+import { checkAllergens } from "../../shared/allergen-check";
+import { ALLERGEN_IDS, type AllergenId, type AllergyProfile } from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
 import type { ProposalsErrorKind } from "../../shared/proposals";
 import {
@@ -57,8 +58,9 @@ export async function proposeRecipes(
   signal: AbortSignal,
 ): Promise<Proposal> {
   const calls = createCallLog(deps.aiClient, signal);
+  const counters = createCounters(deps.meter);
   try {
-    return await propose(deps, calls, request);
+    return await propose(calls, counters, request);
   } catch (error) {
     if (!(error instanceof AiClientError)) throw error;
     if (error.kind === "aborted") return calls.finish({ type: "aborted" });
@@ -67,32 +69,50 @@ export async function proposeRecipes(
 }
 
 async function propose(
-  deps: ProposeRecipesDeps,
   calls: CallLog,
+  counters: Counters,
   request: ProposeRecipesRequest,
 ): Promise<Proposal> {
-  const schemaFailures = deps.meter.createCounter(SCHEMA_FAILURES, {
-    description: "Model outputs that failed validation",
-  });
-
-  const validated = await validatedCall(calls, schemaFailures, {
+  const base: ProposeRecipesInput = {
     ingredientList: request.ingredientList,
     allergyProfile: request.allergyProfile,
-  });
-  if (!validated.ok) return calls.finish({ type: "error", kind: validated.kind });
+  };
 
-  const shown = validated.output.cards.map(toShownCard);
-  return calls.finish({ type: "result", cards: shown, discarded: 0 });
+  const first = await proposeChecked(base);
+  if (!first.ok) return calls.finish({ type: "error", kind: first.kind });
+  if (first.set.cards.length > 0) return calls.finish(shown(first.set));
+
+  // Every card was discarded: one regeneration that avoids what clashed.
+  const second = await proposeChecked({ ...base, avoidAllergens: first.set.conflicts });
+  if (!second.ok) return calls.finish({ type: "error", kind: second.kind });
+  if (second.set.cards.length > 0) return calls.finish(shown(second.set));
+  return calls.finish({ type: "no_safe_recipes" });
+
+  /**
+   * One validated AI call (with its own correction call when needed), then
+   * each card run through the Allergen Check.
+   */
+  async function proposeChecked(input: ProposeRecipesInput): Promise<Checked> {
+    const validated = await validatedCall(calls, counters.schemaFailures, input);
+    if (!validated.ok) return validated;
+    const set = checkSet(validated.output.cards, request.allergyProfile);
+    counters.allergenRejections.add(set.discarded);
+    counters.unrecognisedIngredients.add(set.unrecognised);
+    return { ok: true, set };
+  }
 }
-
-const SCHEMA_FAILURES = "quecomemos.recipe.schema_failures";
 
 /** The most validation issues a correction call carries. */
 const MAX_CORRECTION_ISSUES = 10;
 
-type Validated =
-  | { ok: true; output: ModelOutput }
-  | { ok: false; kind: Extract<ProposalsErrorKind, "invalid_output" | "refusal"> };
+type ValidationFailure = {
+  ok: false;
+  kind: Extract<ProposalsErrorKind, "invalid_output" | "refusal">;
+};
+
+type Validated = { ok: true; output: ModelOutput } | ValidationFailure;
+
+type Checked = { ok: true; set: CheckedSet } | ValidationFailure;
 
 /**
  * One AI call and its validation, with one correction call when the output is
@@ -128,13 +148,53 @@ function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
     .join("\n");
 }
 
-/**
- * The card as shown: the model card plus its `allergens` union. For now the
- * union is the model's per-line declaration; the Allergen Check replaces this.
- */
-function toShownCard(card: ModelRecipeCard): ShownRecipeCard {
-  const declared = new Set(card.ingredients.flatMap((line) => line.allergens));
-  return { ...card, allergens: ALLERGEN_IDS.filter((id) => declared.has(id)) };
+function shown(set: CheckedSet): ProposalOutcome {
+  return { type: "result", cards: set.cards, discarded: set.discarded };
+}
+
+/** One call's cards after the Allergen Check. */
+interface CheckedSet {
+  /** The safe cards, as shown: each with its full `allergens` union. */
+  cards: ShownRecipeCard[];
+  discarded: number;
+  /** The union of every discarded card's conflicts, in `ALLERGEN_IDS` order. */
+  conflicts: AllergenId[];
+  unrecognised: number;
+}
+
+function checkSet(cards: readonly ModelRecipeCard[], profile: AllergyProfile): CheckedSet {
+  const safe: ShownRecipeCard[] = [];
+  const conflicts = new Set<AllergenId>();
+  let unrecognised = 0;
+  for (const card of cards) {
+    const check = checkAllergens(card, profile);
+    unrecognised += check.unrecognised;
+    if (check.conflicts.length === 0) safe.push({ ...card, allergens: check.allergens });
+    for (const id of check.conflicts) conflicts.add(id);
+  }
+  return {
+    cards: safe,
+    discarded: cards.length - safe.length,
+    conflicts: ALLERGEN_IDS.filter((id) => conflicts.has(id)),
+    unrecognised,
+  };
+}
+
+type Counters = ReturnType<typeof createCounters>;
+
+/** No attributes on any: nothing derived from the Allergy Profile or the list (ADR 0003). */
+function createCounters(meter: Meter) {
+  return {
+    schemaFailures: meter.createCounter("quecomemos.recipe.schema_failures", {
+      description: "Model outputs that failed validation",
+    }),
+    allergenRejections: meter.createCounter("quecomemos.recipe.allergen_rejections", {
+      description: "Proposed Recipe Cards the Allergen Check discarded",
+    }),
+    unrecognisedIngredients: meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {
+      description: "Ingredient lines the allergen dictionary did not recognise",
+    }),
+  };
 }
 
 interface CallResult {

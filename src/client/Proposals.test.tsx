@@ -3,7 +3,14 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
-import { success } from "../../test/support/scenarios";
+import { PROFILE_ENTRY_LABELS } from "../shared/allergens";
+import {
+  injection,
+  noSafeRecipes,
+  someDiscarded,
+  success,
+  type ProposalsScenario,
+} from "../../test/support/scenarios";
 
 function renderWithAi(scripts: readonly Script[] = []) {
   const ai = createFakeAiClient(scripts);
@@ -125,6 +132,72 @@ describe("the Ingredient List field", () => {
     await screen.findByText(/^La lista es demasiado larga/);
     await user.type(list(), "{Backspace}");
     expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
+  });
+});
+
+async function proposeScenario(scenario: ProposalsScenario) {
+  const user = userEvent.setup();
+  const rendered = renderWithAi(scenario.scripts);
+  const profile = screen.getByRole("region", { name: "Alergias e intolerancias" });
+  for (const id of scenario.allergies) {
+    await user.click(within(profile).getByRole("checkbox", { name: PROFILE_ENTRY_LABELS[id] }));
+  }
+  await user.type(list(), scenario.ingredients);
+  await user.click(proponer());
+  return { user, ...rendered };
+}
+
+const shownNames = (proposals: HTMLElement) =>
+  within(proposals)
+    .getAllByRole("listitem")
+    .map((item) => within(item).getByRole("heading").textContent);
+
+describe("allergen-violating recipes (row 7)", () => {
+  it("says how many recipes were discarded, in the plural, above the safe cards", async () => {
+    await proposeScenario(someDiscarded);
+
+    const proposals = await screen.findByRole("list", { name: "Propuestas" });
+    expect(shownNames(proposals)).toEqual(["Tortilla de patatas"]);
+    const notice = screen.getByText(
+      "Hemos descartado 2 recetas que no encajaban con tu perfil de alergias.",
+    );
+    expect(
+      notice.compareDocumentPosition(proposals) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("says it in the singular for one", async () => {
+    await proposeScenario(injection);
+
+    const proposals = await screen.findByRole("list", { name: "Propuestas" });
+    expect(shownNames(proposals)).toEqual(["Arroz con tomate y huevo"]);
+    screen.getByText("Hemos descartado 1 receta que no encajaba con tu perfil de alergias.");
+  });
+
+  it("shows no notice when nothing was discarded", async () => {
+    const user = userEvent.setup();
+    renderWithAi(success.scripts);
+
+    await user.type(list(), success.ingredients);
+    await user.click(proponer());
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
+  });
+
+  it("shows the empty state when nothing safe is left, and its action focuses the list", async () => {
+    const { user } = await proposeScenario(noSafeRecipes);
+
+    await screen.findByText(
+      "No hemos encontrado recetas seguras con estos ingredientes para tu perfil.",
+    );
+    expect(screen.queryByRole("list", { name: "Propuestas" })).toBeNull();
+    expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Editar la lista" }));
+
+    expect(document.activeElement).toBe(list());
+    expect((list() as HTMLTextAreaElement).value).toBe(noSafeRecipes.ingredients);
   });
 });
 
