@@ -382,6 +382,22 @@ h2 {
   flex: 1;
 }
 
+/* Why Proponer waits: on its own row, after the buttons. Kept in the DOM while
+   empty so the live region announces the message. */
+.allergy-prompt .allergy-prompt-held {
+  flex: 0 0 100%;
+  order: 1;
+  font-size: 13px;
+}
+
+.allergy-prompt .allergy-prompt-held:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .allergy-prompt button {
   font: inherit;
   font-size: 13px;

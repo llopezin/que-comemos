@@ -97,7 +97,7 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
 
   it("appears before the first proposal and, once skipped, never again", async () => {
     const person = userEvent.setup();
-    const first = renderApp();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
@@ -105,13 +105,13 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
     expect(prompt()).toBeNull();
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
   it("answering yes opens the profile and is remembered", async () => {
     const person = userEvent.setup();
-    const first = renderApp();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
@@ -121,13 +121,13 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
     expect(document.activeElement).toBe(entry("Gluten"));
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
   it("answering no is remembered", async () => {
     const person = userEvent.setup();
-    const first = renderApp();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
@@ -135,23 +135,64 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
     expect(prompt()).toBeNull();
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
-  it("doesn't hold up Proponer, and goes away once a proposal is sent", async () => {
+  it("holds the first proposal until the Person skips it, then sends it", async () => {
     const person = userEvent.setup();
-    const { ai, unmount } = renderWithAi(success.scripts);
-    expect(prompt()).not.toBeNull();
+    const ai = createFakeAiClient(success.scripts);
+    const { unmount } = renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
+
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
+
+    expect(ai.calls).toHaveLength(0);
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    expect(within(shown).getByRole("status").textContent).toMatch(/antes de proponer/i);
+
+    await person.click(within(shown).getByRole("button", { name: "Ahora no" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+    expect(ai.calls).toHaveLength(1);
+    expect(prompt()).toBeNull();
+    unmount();
+
+    renderApp({ firstUse: true });
+    expect(prompt()).toBeNull();
+  });
+
+  it("holds the first proposal while the Person ticks their profile, and sends it with the profile on «Listo»", async () => {
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(success.scripts);
+    renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
+
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    await person.click(within(shown).getByRole("button", { name: "Sí, marcarlas" }));
+    await person.click(entry("Gluten"));
+
+    expect(ai.calls).toHaveLength(0);
+    await person.click(within(profileSection()).getByRole("button", { name: "Listo" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(ai.calls).toMatchObject([{ input: { allergyProfile: ["gluten"] } }]);
+  });
+
+  it("never holds Proponer once answered", async () => {
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(success.scripts);
+    renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    await person.click(within(shown).getByRole("button", { name: "No tengo" }));
 
     await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
     await person.click(screen.getByRole("button", { name: "Proponer" }));
     await screen.findByRole("list", { name: "Propuestas" });
 
     expect(ai.calls).toHaveLength(1);
-    expect(prompt()).toBeNull();
-    unmount();
-    renderApp();
-    expect(prompt()).toBeNull();
   });
 });

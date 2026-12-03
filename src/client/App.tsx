@@ -29,6 +29,8 @@ export function App({ api }: AppProps) {
   const profileSectionId = useId();
   const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
   const [allergyPromptShown, setAllergyPromptShown] = useState(() => !isPromptDone());
+  /** Proponer was pressed before «¿Tienes alguna alergia?» was answered: sent once it is. */
+  const [proposalHeld, setProposalHeld] = useState(false);
   const profileSection = useRef<HTMLElement>(null);
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
@@ -44,15 +46,38 @@ export function App({ api }: AppProps) {
     setAllergyPromptShown(false);
   }
 
+  /** Proponer. The first proposal waits for «¿Tienes alguna alergia?» to be answered or skipped. */
   function propose() {
     if (isBlank(ingredients)) {
       setEmptyListTried(true);
       return;
     }
     setEmptyListTried(false);
+    if (allergyPromptShown) {
+      setProposalHeld(true);
+      return;
+    }
+    send();
+  }
+
+  /** Sends the list and profile as they are now. */
+  function send() {
+    setProposalHeld(false);
+    if (isBlank(ingredients)) return;
     setSentIngredients(ingredients);
-    if (allergyPromptShown) closeAllergyPrompt();
     proposals.propose({ ingredients, allergies });
+  }
+
+  /** «No tengo» or «Ahora no»: a held proposal goes out with the profile as it is. */
+  function skipAllergyPrompt() {
+    closeAllergyPrompt();
+    if (proposalHeld) send();
+  }
+
+  /** Closing the profile after «Sí» saves it: a held proposal goes out with it. */
+  function closeProfileDrawer() {
+    setProfileDrawerOpen(false);
+    if (proposalHeld && !allergyPromptShown) send();
   }
 
   return (
@@ -64,7 +89,8 @@ export function App({ api }: AppProps) {
           controls={profileSectionId}
           drawerOpen={profileDrawerOpen}
           onToggleDrawer={() => {
-            setProfileDrawerOpen((open) => !open);
+            if (profileDrawerOpen) closeProfileDrawer();
+            else setProfileDrawerOpen(true);
           }}
         />
       </header>
@@ -103,13 +129,7 @@ export function App({ api }: AppProps) {
           <p className="allergy-note">
             Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
           </p>
-          <button
-            type="button"
-            className="drawer-close"
-            onClick={() => {
-              setProfileDrawerOpen(false);
-            }}
-          >
+          <button type="button" className="drawer-close" onClick={closeProfileDrawer}>
             Listo
           </button>
         </section>
@@ -127,12 +147,13 @@ export function App({ api }: AppProps) {
         )}
         {allergyPromptShown && (
           <AllergyPrompt
+            held={proposalHeld}
             onYes={() => {
               closeAllergyPrompt();
               focusProfileOnOpen.current = true;
               setProfileDrawerOpen(true);
             }}
-            onDismiss={closeAllergyPrompt}
+            onDismiss={skipAllergyPrompt}
           />
         )}
         <ProposalsView
