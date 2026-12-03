@@ -67,6 +67,16 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     deps.stdout.write(`${error.message}\n`);
     return EXIT_USAGE;
   }
+  if (flags.caseId !== undefined) {
+    const only = cases.filter((evalCase) => evalCase.id === flags.caseId);
+    if (only.length === 0) {
+      deps.stdout.write(
+        `No hay ningún caso «${flags.caseId}». Casos disponibles: ${cases.map((c) => c.id).join(", ")}.\n`,
+      );
+      return EXIT_USAGE;
+    }
+    cases = only;
+  }
 
   const defaults = loadAiConfig(deps.env);
   const models: RouteModels = {
@@ -154,6 +164,8 @@ interface Flags {
   runs: number;
   modelRecipes: string | undefined;
   modelChat: string | undefined;
+  /** `--case <id>`: run only that case. */
+  caseId: string | undefined;
 }
 
 /** The flags, or a Spanish error message. */
@@ -168,6 +180,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
         runs: { type: "string" },
         "model-recipes": { type: "string" },
         "model-chat": { type: "string" },
+        case: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -183,6 +196,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
     runs,
     modelRecipes: nonBlank(values["model-recipes"]),
     modelChat: nonBlank(values["model-chat"]),
+    caseId: nonBlank(values.case),
   };
 }
 

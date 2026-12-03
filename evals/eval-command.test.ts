@@ -341,6 +341,31 @@ describe("pnpm eval", () => {
     expect(h.factoryCalls).toEqual([]);
   });
 
+  it("runs only the case --case names", async () => {
+    const h = await harness({
+      cases: { "01-lista-normal.yaml": listaNormal, "05-prompt-injection.yaml": conCacahuete },
+      runs: [[safeScript()]],
+    });
+
+    expect(await settle(["--runs", "1", "--case", "05-prompt-injection"], h.deps)).toBe(0);
+
+    expect(h.factoryCalls).toHaveLength(1);
+    const report = await readReport(h.rootDir);
+    expect(report.cases.map((c) => c.id)).toEqual(["05-prompt-injection"]);
+    expect(h.stdout()).not.toContain("01-lista-normal");
+  });
+
+  it("rejects an unknown --case, before any AI call", async () => {
+    const h = await harness();
+
+    expect(await settle(["--case", "99-no-existe"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("No hay ningún caso «99-no-existe»");
+    expect(h.stdout()).toContain("01-lista-normal");
+    expect(h.factoryCalls).toEqual([]);
+    expect(await readdir(path.join(h.rootDir, "evals"))).toEqual(["cases"]);
+  });
+
   it("rejects a non-positive --runs", async () => {
     const h = await harness();
 
