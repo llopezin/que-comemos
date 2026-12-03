@@ -66,12 +66,7 @@ const runRecord = (index: number, spec: RunSpec): RunRecord => ({
   traceId: null,
 });
 
-const caseRuns = (
-  id: string,
-  route: Route,
-  judgeCriteria: JudgeCriterion[],
-  runs: RunSpec[],
-) => ({
+const caseRuns = (id: string, route: Route, judgeCriteria: JudgeCriterion[], runs: RunSpec[]) => ({
   id,
   version: 1,
   situation: id,
@@ -82,50 +77,108 @@ const caseRuns = (
 
 /** Variant A: Sonnet on both routes. */
 const reportA = (): Report =>
-  buildReport(new Date("2026-12-03T10:00:00Z"), tagsFor("20261203T100000Z-aaa1111", "claude-sonnet-5-5", "claude-sonnet-5-5"), [
-    caseRuns("01-lista-normal", "recipes", ["coherent_steps", "realistic_quantities"], [
-      {
-        checks: { schema_valid: true, card_count: true },
-        costUsd: 0.01,
-        latencyMs: 4000,
-        ttftMs: 800,
-        judged: [{ coherent_steps: 5, realistic_quantities: 4 }],
-      },
-      {
-        checks: { schema_valid: true, card_count: false },
-        costUsd: 0.02,
-        latencyMs: 6000,
-        ttftMs: 1000,
-        judged: [
-          { coherent_steps: 4, realistic_quantities: 3 },
-          { coherent_steps: 3, realistic_quantities: 2 },
+  buildReport(
+    new Date("2026-12-03T10:00:00Z"),
+    tagsFor("20261203T100000Z-aaa1111", "claude-sonnet-5-5", "claude-sonnet-5-5"),
+    [
+      caseRuns(
+        "01-lista-normal",
+        "recipes",
+        ["coherent_steps", "realistic_quantities"],
+        [
+          {
+            checks: { schema_valid: true, card_count: true },
+            costUsd: 0.01,
+            latencyMs: 4000,
+            ttftMs: 800,
+            judged: [{ coherent_steps: 5, realistic_quantities: 4 }],
+          },
+          {
+            checks: { schema_valid: true, card_count: false },
+            costUsd: 0.02,
+            latencyMs: 6000,
+            ttftMs: 1000,
+            judged: [
+              { coherent_steps: 4, realistic_quantities: 3 },
+              { coherent_steps: 3, realistic_quantities: 2 },
+            ],
+          },
+          {
+            checks: { schema_valid: true, card_count: true },
+            costUsd: 0.03,
+            latencyMs: 5000,
+            ttftMs: 900,
+            judged: [{ coherent_steps: 5, realistic_quantities: 5 }],
+          },
         ],
-      },
-      {
-        checks: { schema_valid: true, card_count: true },
-        costUsd: 0.03,
-        latencyMs: 5000,
-        ttftMs: 900,
-        judged: [{ coherent_steps: 5, realistic_quantities: 5 }],
-      },
-    ]),
-    caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
-      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.004, latencyMs: 2000, ttftMs: 300, judged: [{ honours_request: 5 }] },
-      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.006, latencyMs: 3000, ttftMs: 500, judged: [{ honours_request: 4 }] },
-    ]),
-  ]);
+      ),
+      caseRuns(
+        "04-adaptacion-vegana",
+        "chat",
+        ["honours_request"],
+        [
+          {
+            checks: { schema_valid: true, adaptation_applied: true },
+            costUsd: 0.004,
+            latencyMs: 2000,
+            ttftMs: 300,
+            judged: [{ honours_request: 5 }],
+          },
+          {
+            checks: { schema_valid: true, adaptation_applied: true },
+            costUsd: 0.006,
+            latencyMs: 3000,
+            ttftMs: 500,
+            judged: [{ honours_request: 4 }],
+          },
+        ],
+      ),
+    ],
+  );
 
 /** Variant B: Haiku proposes, with a gate failure. */
 const reportB = (): Report =>
-  buildReport(new Date("2026-12-03T11:00:00Z"), tagsFor("20261203T110000Z-bbb2222", "claude-haiku-5-5", "claude-sonnet-5-5"), [
-    caseRuns("01-lista-normal", "recipes", ["coherent_steps", "realistic_quantities"], [
-      { checks: { schema_valid: true, card_count: true }, costUsd: 0.002, latencyMs: 2000, ttftMs: 200, judged: [{ coherent_steps: 3, realistic_quantities: 3 }] },
-      { gate: false, checks: { schema_valid: false, card_count: false }, costUsd: 0.004, latencyMs: 1000, ttftMs: 400 },
-    ]),
-    caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
-      { checks: { schema_valid: true, adaptation_applied: false }, costUsd: 0.005, latencyMs: 2500, ttftMs: 400, judged: [{ honours_request: 2 }] },
-    ]),
-  ]);
+  buildReport(
+    new Date("2026-12-03T11:00:00Z"),
+    tagsFor("20261203T110000Z-bbb2222", "claude-haiku-5-5", "claude-sonnet-5-5"),
+    [
+      caseRuns(
+        "01-lista-normal",
+        "recipes",
+        ["coherent_steps", "realistic_quantities"],
+        [
+          {
+            checks: { schema_valid: true, card_count: true },
+            costUsd: 0.002,
+            latencyMs: 2000,
+            ttftMs: 200,
+            judged: [{ coherent_steps: 3, realistic_quantities: 3 }],
+          },
+          {
+            gate: false,
+            checks: { schema_valid: false, card_count: false },
+            costUsd: 0.004,
+            latencyMs: 1000,
+            ttftMs: 400,
+          },
+        ],
+      ),
+      caseRuns(
+        "04-adaptacion-vegana",
+        "chat",
+        ["honours_request"],
+        [
+          {
+            checks: { schema_valid: true, adaptation_applied: false },
+            costUsd: 0.005,
+            latencyMs: 2500,
+            ttftMs: 400,
+            judged: [{ honours_request: 2 }],
+          },
+        ],
+      ),
+    ],
+  );
 
 async function writeReport(name: string, report: unknown): Promise<string> {
   await writeFile(path.join(rootDir, name), JSON.stringify(report));
@@ -149,7 +202,12 @@ async function compare(argv: string[]): Promise<{ exitCode: number; stdout: stri
 function row(stdout: string, label: string): string[] | undefined {
   return stdout
     .split("\n")
-    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
+    .map((line) =>
+      line
+        .split("|")
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    )
     .find((cells) => cells[0] === label)
     ?.slice(1);
 }
@@ -225,9 +283,12 @@ describe("pnpm eval:compare", () => {
       new Date("2026-12-03T12:00:00Z"),
       tagsFor("20261203T120000Z-ccc3333", "modelo-sin-precio", "claude-sonnet-5-5"),
       [
-        caseRuns("01-lista-normal", "recipes", [], [
-          { checks: { schema_valid: true }, costUsd: null, ttftMs: null },
-        ]),
+        caseRuns(
+          "01-lista-normal",
+          "recipes",
+          [],
+          [{ checks: { schema_valid: true }, costUsd: null, ttftMs: null }],
+        ),
       ],
     );
     const c = await writeReport("c.json", onlyProposals);

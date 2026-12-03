@@ -6,14 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { CHECK_NAMES, type CheckName, type Route } from "./cases";
 import { JUDGE_CRITERIA, type JudgeCriterion } from "./judge/rubric";
-import {
-  CHECK_LABELS,
-  CRITERION_LABELS,
-  fraction,
-  seconds,
-  stat,
-  usd,
-} from "./report";
+import { CHECK_LABELS, CRITERION_LABELS, fraction, seconds, stat, usd } from "./report";
 
 export interface CompareDeps {
   /** Report paths are resolved against it. */
