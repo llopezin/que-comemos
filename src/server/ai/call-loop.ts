@@ -94,6 +94,8 @@ export class AttemptFailure extends Error {
     readonly details: {
       /** The provider's error type, else its client's error class. */
       errorType: string;
+      /** The provider's finer error code, when it sends one (Groq's `error.code`). */
+      errorCode?: string | undefined;
       status?: number | undefined;
       /** A `retry-after` the response asked for, in ms. */
       retryAfterMs?: number | undefined;

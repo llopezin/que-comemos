@@ -47,7 +47,9 @@ describe("streamBody", () => {
 
     const frames = body.split("\n\n").filter((frame) => frame !== "");
     expect(frames.at(-1)).toBe("data: [DONE]");
-    const data = frames.slice(0, -1).map((frame) => JSON.parse(frame.replace(/^data: /, "")));
+    const data = frames
+      .slice(0, -1)
+      .map((frame) => JSON.parse(frame.replace(/^data: /, "")) as unknown);
     expect(data).toMatchObject([
       { choices: [{ delta: { content: "Hola" }, finish_reason: null }] },
       {
