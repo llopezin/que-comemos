@@ -107,3 +107,13 @@ export const ZERO_USAGE: Usage = Object.freeze({
   cacheReadInputTokens: 0,
   cacheCreationInputTokens: 0,
 });
+
+/** Two usages summed, field by field. */
+export function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
+    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
+  };
+}

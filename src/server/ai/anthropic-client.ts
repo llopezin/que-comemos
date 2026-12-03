@@ -20,6 +20,7 @@ import {
 } from "@opentelemetry/api";
 import {
   AiClientError,
+  addUsage,
   ZERO_USAGE,
   type AiCallOptions,
   type AiClient,
@@ -268,15 +269,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
     }, ms);
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
-    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
-  };
 }
 
 /** The parsed JSON if the text parses, otherwise the raw text; null when empty or refused. */

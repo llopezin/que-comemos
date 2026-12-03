@@ -15,6 +15,7 @@ import {
 } from "../../shared/recipes";
 import {
   AiClientError,
+  addUsage,
   ZERO_USAGE,
   type AiClient,
   type AiClientErrorKind,
@@ -232,14 +233,5 @@ function createCallLog(aiClient: AiClient, signal: AbortSignal) {
     finish(outcome: ProposalOutcome): Proposal {
       return { outcome, rawOutputs, usage };
     },
-  };
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
-    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
   };
 }
