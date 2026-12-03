@@ -1,3 +1,8 @@
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient } from "../../test/support/fake-ai-client";
 import { createAiClientFactory } from "./ai-client-factory";
@@ -31,6 +36,9 @@ function testDeps(overrides: Partial<AppDeps> = {}): AppDeps {
     config: loadConfig({}),
     clock: { now: () => new Date("2026-01-01T00:00:00Z") },
     random: () => 0.5,
+    tracerProvider: new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
+    }),
     logger: createLogger({ destination: { write: () => {} } }),
     fetch: () => Promise.reject(new Error("unexpected fetch")),
     aiClientFactory: () => createFakeAiClient([]),

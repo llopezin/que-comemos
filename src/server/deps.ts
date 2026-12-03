@@ -1,3 +1,4 @@
+import type { TracerProvider } from "@opentelemetry/api";
 import type { AiClientFactory } from "./ai-client-factory";
 import type { Config } from "./config";
 
@@ -19,6 +20,8 @@ export interface AppDeps {
   config: Config;
   clock: Clock;
   random: Random;
+  /** Where app code gets its tracers, never from the global. Tests pass an in-memory one. */
+  tracerProvider: TracerProvider;
   logger: AppLogger;
   /** Outbound HTTP for the OTLP proxy. Tests pass a fake. */
   fetch: typeof globalThis.fetch;

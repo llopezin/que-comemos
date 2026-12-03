@@ -1,6 +1,11 @@
 // Renders the real React app in jsdom against the in-process server
 // (`createApp(deps)` wired with the fake AI Client). The client API's `fetch`
 // is routed straight into the Hono app, so there is no network.
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import { cleanup, render, type RenderResult } from "@testing-library/react";
 import { Hono } from "hono";
 import { StrictMode } from "react";
@@ -47,6 +52,9 @@ export function testDeps(overrides: Partial<AppDeps> = {}): AppDeps {
     config: loadConfig({ NODE_ENV: "test" }),
     clock: { now: () => new Date("2026-01-01T00:00:00Z") },
     random: () => 0.5,
+    tracerProvider: new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter: new InMemorySpanExporter() })],
+    }),
     logger: createLogger({ destination: { write: () => {} } }),
     fetch: () => Promise.reject(new Error("unexpected outbound fetch from the app")),
     aiClientFactory: () => createFakeAiClient([]),

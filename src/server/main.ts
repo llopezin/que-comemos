@@ -1,6 +1,7 @@
 // The only place the app is wired with real dependencies.
 // Telemetry is started earlier by the ./otel-register and ./telemetry preloads.
 import { fileURLToPath } from "node:url";
+import { trace } from "@opentelemetry/api";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
@@ -21,6 +22,8 @@ const app = createApp({
   config,
   clock: { now: () => new Date() },
   random: Math.random,
+  // The provider the telemetry preload registered, or a no-op without a collector.
+  tracerProvider: trace.getTracerProvider(),
   logger,
   fetch: globalThis.fetch,
   // The only place the real AI Client is constructed. Tests never reach it.
