@@ -105,8 +105,8 @@ const ERROR_KINDS: Record<Exclude<AiClientErrorKind, "aborted">, AdaptationsErro
 
 /**
  * The events that close the turn: exactly one `done` or `error`, after any
- * `card` or `not_applied`. A cut after the first event, or an abort, closes
- * with nothing.
+ * `card` or `not_applied`. A cut after the first event, a text-only reply
+ * cut off at `max_tokens`, or an abort, closes with nothing.
  */
 function closingEvents(outcome: AdaptationOutcome): AdaptationsEvent[] {
   const done: AdaptationsEvent = { event: "done", data: {} };
@@ -124,6 +124,7 @@ function closingEvents(outcome: AdaptationOutcome): AdaptationsEvent[] {
     case "ai_client_error":
       if (outcome.kind === "stream_interrupted" && outcome.afterFirstEvent) return [];
       return [{ event: "error", data: { kind: ERROR_KINDS[outcome.kind] } }];
+    case "text_cut":
     case "aborted":
       return [];
   }

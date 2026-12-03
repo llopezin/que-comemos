@@ -47,6 +47,8 @@ export type AdaptationOutcome =
   | { type: "not_applied"; reason: "invalid_output" }
   /** The reply was text only: the card doesn't change. */
   | { type: "text_only" }
+  /** A text-only reply cut off at `max_tokens`: incomplete, as a cut is. */
+  | { type: "text_cut" }
   | { type: "error"; kind: "refusal" }
   /** The AI Client failed. `afterFirstEvent` says whether anything had been emitted. */
   | {
@@ -107,7 +109,13 @@ async function adapt(
   if (first.stopReason === "refusal" || (!toolCall && first.text === "")) {
     return calls.finish({ type: "error", kind: "refusal" });
   }
-  if (!toolCall) return calls.finish({ type: "text_only" });
+  if (!toolCall) {
+    // The spec covers `max_tokens` only with a tool call. A text-only reply
+    // cut off there is a half-sentence: it is shown incomplete, as a cut is,
+    // and is left out of the next window.
+    if (first.stopReason === "max_tokens") return calls.finish({ type: "text_cut" });
+    return calls.finish({ type: "text_only" });
+  }
 
   // The card path. An invalid card gets one correction call; its text and
   // output_started are dropped (no onEvent): the Person keeps the first reply.

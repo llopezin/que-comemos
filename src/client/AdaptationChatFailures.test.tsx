@@ -400,3 +400,26 @@ describe("a 400 on the card, the window or the allergies", () => {
     },
   );
 });
+
+describe("a text-only reply cut off at max_tokens", () => {
+  it("shows it as incomplete, with Reintentar, and leaves it out of the next window", async () => {
+    const { person, ai } = await openTortilla([
+      [text("Sí, puedes conge"), done({ stopReason: "max_tokens" })],
+      [text("Vale."), done()],
+    ]);
+    await sendMessage(person);
+
+    const cut = await within(chat()).findByText(CUT);
+    const bubble = cut.closest<HTMLElement>(".chat-bubble");
+    if (bubble === null) throw new Error("no cut bubble");
+    within(bubble).getByText(/Sí, puedes conge/);
+    within(bubble).getByRole("button", { name: "Reintentar" });
+    await person.clear(messageField());
+    await sendMessage(person, "gracias");
+
+    await within(chat()).findByText("Vale.");
+    expect(chatCalls(ai.calls)[1]?.input).toMatchObject({
+      window: [{ role: "person", text: MESSAGE }],
+    });
+  });
+});

@@ -324,6 +324,16 @@ describe("POST /api/adaptations, a change that isn't applied (rows 6, 7 and 8)",
     ]);
   });
 
+  it("closes a text-only reply cut at max_tokens with no done, as for a cut", async () => {
+    const { app } = setup([[text("Sí, puedes conge"), done({ stopReason: "max_tokens" })]]);
+
+    const res = await app.request(post(bodyOf(chatTextOnly)));
+
+    expect(readSseEvents(await res.text())).toEqual([
+      { event: "text", data: { delta: "Sí, puedes conge" } },
+    ]);
+  });
+
   it("refuses an injected peanut card with not_applied allergen, and never sends the card", async () => {
     const { app } = setup(chatInjection.scripts);
 

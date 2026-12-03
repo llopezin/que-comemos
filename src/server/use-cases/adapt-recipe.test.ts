@@ -98,6 +98,20 @@ describe("adaptRecipe, text only (row 9)", () => {
   });
 });
 
+describe("adaptRecipe, a text-only reply cut off at max_tokens", () => {
+  it("returns text_cut, not text_only: the reply is incomplete", async () => {
+    const { events, pending } = start({
+      ...chatTextOnly,
+      scripts: [[text("Sí, puedes conge"), done({ stopReason: "max_tokens" })]],
+    });
+
+    const { outcome } = await pending;
+
+    expect(events).toEqual([{ type: "text", delta: "Sí, puedes conge" }]);
+    expect(outcome).toEqual({ type: "text_cut" });
+  });
+});
+
 describe("adaptRecipe, an empty reply (row 8)", () => {
   it("never reports an end_turn with no text and no tool call as text only: it gets the refusal outcome", async () => {
     const { pending } = start({ ...chatTextOnly, scripts: [[done()]] });
