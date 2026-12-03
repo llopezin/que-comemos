@@ -11,7 +11,7 @@ import {
   type AllergyProfile,
 } from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
-import type { ProposalsErrorKind } from "../../shared/proposals";
+import type { ProposalsErrorKind, ResultEventData } from "../../shared/proposals";
 import {
   modelOutputSchema,
   type ModelOutput,
@@ -42,7 +42,7 @@ export interface ProposeRecipesRequest {
 
 /** What the Person is shown. The route maps each to one terminal SSE event. */
 export type ProposalOutcome =
-  | { type: "result"; cards: ShownRecipeCard[]; discarded: number }
+  | ({ type: "result" } & ResultEventData)
   | { type: "no_safe_recipes" }
   | { type: "error"; kind: ProposalsErrorKind }
   /** The AI Client failed (retries exhausted, timeout…). The route maps the kind to an `error` event. */

@@ -1,7 +1,6 @@
 // The one module every server call goes through. It takes `fetch` so tests
 // can route calls into the in-process server (see test/support/render-app).
 import { SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
-import type { ProfileEntryId } from "../shared/allergens";
 import {
   aiUnavailableErrorSchema,
   PROPOSALS_PATH,
@@ -10,9 +9,10 @@ import {
   validationErrorSchema,
   type ProposalsErrorKind,
   type ProposalsEvent,
+  type ProposalsRequest,
+  type ResultEventData,
   type ValidationError,
 } from "../shared/proposals";
-import type { ShownRecipeCard } from "../shared/recipes";
 import { WEB_SERVICE_NAME } from "../shared/telemetry";
 import { readSseFrames } from "./sse";
 
@@ -20,15 +20,10 @@ export type Fetch = typeof globalThis.fetch;
 
 export type HealthStatus = "ok" | "unreachable";
 
-export interface ProposalsInput {
-  ingredients: string;
-  allergies: readonly ProfileEntryId[];
-}
-
 /** Everything a proposals call can end in. Never thrown: every case is a value. */
 export type ProposalsOutcome =
   /** The terminal `result` event. */
-  | { type: "result"; cards: ShownRecipeCard[]; discarded: number }
+  | ({ type: "result" } & ResultEventData)
   /** The terminal `no_safe_recipes` event. */
   | { type: "no_safe_recipes" }
   /** The terminal `error` event. */
@@ -50,7 +45,7 @@ export interface Api {
   /** GET /api/health. Never throws: a network error or a non-200 is "unreachable". */
   checkHealth(): Promise<HealthStatus>;
   /** POST /api/proposals, read as SSE. Never throws. */
-  proposeRecipes(input: ProposalsInput, signal: AbortSignal): Promise<ProposalsOutcome>;
+  proposeRecipes(input: ProposalsRequest, signal: AbortSignal): Promise<ProposalsOutcome>;
 }
 
 /** The browser's tracer. A no-op until `initTelemetry()` registers a provider. */
@@ -145,7 +140,7 @@ async function readProposals(
 function toOutcome(event: ProposalsEvent): ProposalsOutcome {
   switch (event.event) {
     case "result":
-      return { type: "result", cards: event.data.cards, discarded: event.data.discarded };
+      return { type: "result", ...event.data };
     case "no_safe_recipes":
       return { type: "no_safe_recipes" };
     case "error":

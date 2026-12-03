@@ -2,14 +2,14 @@
 // case's outcome as exactly one terminal SSE event.
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { allergyProfileSchema } from "../../shared/allergens";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../../shared/ingredient-list";
-import type {
-  AiUnavailableError,
-  ProposalsErrorKind,
-  ProposalsEvent,
-  UsageLimitError,
-  ValidationError,
+import {
+  proposalsRequestSchema,
+  type AiUnavailableError,
+  type ProposalsErrorKind,
+  type ProposalsEvent,
+  type UsageLimitError,
+  type ValidationError,
 } from "../../shared/proposals";
 import type { AiClient, AiClientErrorKind } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
@@ -81,8 +81,10 @@ const ERROR_KINDS: Record<Exclude<AiClientErrorKind, "aborted">, ProposalsErrorK
 /** The terminal event, or `undefined` for an aborted call: the client is gone. */
 function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
   switch (outcome.type) {
-    case "result":
-      return { event: "result", data: { cards: outcome.cards, discarded: outcome.discarded } };
+    case "result": {
+      const { type: _, ...data } = outcome;
+      return { event: "result", data };
+    }
     case "no_safe_recipes":
       return { event: "no_safe_recipes", data: {} };
     case "error":
@@ -106,14 +108,18 @@ async function readJson(c: Context): Promise<unknown> {
 type Validated =
   { ok: true; request: ProposeRecipesRequest } | { ok: false; error: ValidationError };
 
+/** Field by field against the shared request schema, ingredients first. */
 function validate(body: unknown): Validated {
   const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  const schema = proposalsRequestSchema.shape;
 
-  const ingredients = typeof fields.ingredients === "string" ? fields.ingredients : "";
+  // A missing or non-string list counts as empty.
+  const parsed = schema.ingredients.safeParse(fields.ingredients);
+  const ingredients = parsed.success ? parsed.data : "";
   if (isBlank(ingredients)) return ingredientsError("empty");
   if (codePointLength(ingredients) > INGREDIENT_LIST_MAX) return ingredientsError("too_long");
 
-  const allergies = allergyProfileSchema.safeParse(fields.allergies);
+  const allergies = schema.allergies.safeParse(fields.allergies);
   if (!allergies.success) {
     return { ok: false, error: { error: "validation", field: "allergies", reason: "invalid" } };
   }
