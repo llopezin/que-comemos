@@ -55,7 +55,7 @@ export interface OpenedAiCall {
 /**
  * After validation, before any stream: takes from the IP floor (429 `ip`),
  * checks the Person's Usage Limit (429 `person`), then builds the AI Client
- * (503 on MissingApiKeyError). Either the client, or the response to send
+ * for the route's model (503 on MissingApiKeyError, logging the missing variable). Either the client, or the response to send
  * instead. A refused request never builds the AI Client.
  */
 export function openAiCall(
@@ -84,9 +84,11 @@ export function openAiCall(
     span?.setAttribute(USAGE_LIMIT_COST_USD, costUsd);
   };
   try {
-    return { ok: true, aiClient: deps.aiClientFactory(), charge };
+    return { ok: true, aiClient: deps.aiClientFactory(model), charge };
   } catch (error) {
     if (!(error instanceof MissingApiKeyError)) throw error;
+    // The variable's name only: never the error, whose stack and message add nothing.
+    deps.logger.warn({ missingVariable: error.variable }, "AI Client unavailable: API key not set");
     return {
       ok: false,
       response: c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503),

@@ -20,7 +20,7 @@ import {
   success,
   type ChatScenario,
 } from "../../../test/support/scenarios";
-import { testDeps } from "../../../test/support/server-deps";
+import { routerDeps, testDeps } from "../../../test/support/server-deps";
 import { readSseEvents } from "../../../test/support/sse";
 import { MissingApiKeyError } from "../ai-client-factory";
 import { createApp } from "../app";
@@ -194,7 +194,7 @@ describe("POST /api/adaptations, no API key", () => {
     createApp(
       testDeps({
         aiClientFactory: () => {
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       }),
     );
@@ -211,6 +211,22 @@ describe("POST /api/adaptations, no API key", () => {
 
     expect(res.status).toBe(400);
   });
+
+  it("with chat on Claude and no Anthropic key, answers 503 and logs ANTHROPIC_API_KEY, even with recipes on Groq", async () => {
+    const { deps, logLines } = routerDeps(
+      { RECIPES_MODEL: "openai/gpt-oss-120b", GROQ_API_KEY: "gsk-secret" },
+      ["anthropic"],
+    );
+
+    const res = await createApp(deps).request(post(bodyOf(chatTextOnly)));
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "ai_unavailable" });
+    expect(logLines).toContainEqual(
+      expect.objectContaining({ level: "warn", missingVariable: "ANTHROPIC_API_KEY" }),
+    );
+    expect(JSON.stringify(logLines)).not.toContain("gsk-secret");
+  });
 });
 
 describe("the IP floor shared by proposals and chat", () => {
@@ -219,7 +235,7 @@ describe("the IP floor shared by proposals and chat", () => {
     const app = createApp(
       testDeps({
         aiClientFactory: () => {
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       }),
     );
