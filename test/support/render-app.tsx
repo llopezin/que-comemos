@@ -87,10 +87,24 @@ export function renderApp(options: RenderAppOptions = {}): RenderedApp {
   server.route("/", createApp(testDeps(options.deps)));
 
   const forward: Forward = async (request) => server.fetch(request);
-  const fetch: typeof globalThis.fetch = (input, init) => {
+  // The browser's cookie jar, so the `qc_pid` Person cookie comes back on every request.
+  const cookies = new Map<string, string>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const request = new Request(new URL(url, ORIGIN), init);
-    return options.network ? options.network(request, forward) : forward(request);
+    if (cookies.size > 0) {
+      request.headers.set(
+        "Cookie",
+        [...cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+      );
+    }
+    const response = await (options.network ? options.network(request, forward) : forward(request));
+    for (const header of response.headers.getSetCookie()) {
+      const [pair = ""] = header.split(";");
+      const at = pair.indexOf("=");
+      if (at > 0) cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim());
+    }
+    return response;
   };
 
   if (options.firstUse !== true) localStorage.setItem(PROMPT_DONE_KEY, "true");

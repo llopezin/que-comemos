@@ -4,7 +4,8 @@ import { PROPOSALS_PATH } from "../shared/proposals";
 import { OTEL_PROXY_PREFIX } from "../shared/telemetry";
 import type { AppDeps } from "./deps";
 import { otelProxy } from "./otel-proxy";
-import { createTokenBucketLimiter } from "./limiter";
+import { createDailyBudget } from "./daily-budget";
+import { createTokenBucketLimiter, type RouteLimits } from "./limiter";
 import { personCookie } from "./person-cookie";
 import { requestTelemetry } from "./request-telemetry";
 import { adaptationsRoute } from "./routes/adaptations";
@@ -12,9 +13,11 @@ import { proposalsRoute } from "./routes/proposals";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
-  // One IP floor for every route that charges it, so switching routes can't double it.
-  const limits = {
+  // One IP floor and one Usage Limit for every route that charges them, so
+  // switching routes can't double either.
+  const limits: RouteLimits = {
     ipFloor: createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock }),
+    usageLimit: createDailyBudget({ ...deps.config.usageLimit, clock: deps.clock }),
   };
   app.use(requestTelemetry(deps.logger, deps.clock));
   app.use("/api/*", personCookie());

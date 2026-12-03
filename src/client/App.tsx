@@ -6,10 +6,28 @@ import { AllergyPrompt } from "./AllergyPrompt";
 import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
+import type { ShownRecipeCard } from "../shared/recipes";
+import { FavouritesPanel } from "./FavouritesPanel";
+import { PanelChip } from "./PanelChip";
 import { ProposalsView } from "./ProposalsView";
+import { RecipeWorkbench } from "./RecipeWorkbench";
+import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
-import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
+import {
+  later,
+  limitOf,
+  usageLimitCopy,
+  UsageLimitContext,
+  useUntil,
+  type ActiveUsageLimit,
+  type UsageLimit,
+} from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
+import { FavouritesContext, useFavourites } from "./useFavourites";
+import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
+
+/** The side panel open beside the main area, if any: one at a time. */
+type OpenPanel = "shopping" | "favourites";
 
 export interface AppProps {
   api: Api;
@@ -24,10 +42,11 @@ export function App({ api }: AppProps) {
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const listField = useRef<HTMLTextAreaElement>(null);
-  /** When our usage limit lets the Person send again, if a chat turn hit it. */
-  const [chatResetAt, setChatResetAt] = useState<string>();
-  const limited = useUntil(later(usageLimitResetAt(proposals.state), chatResetAt));
-  const usageLimit: UsageLimit = { limited, reportChatLimit: setChatResetAt };
+  /** The usage limit a chat turn hit, if one did. */
+  const [chatLimit, setChatLimit] = useState<ActiveUsageLimit>();
+  const activeLimit = useUntil(later(proposalsLimit(proposals.state), chatLimit));
+  const limited = activeLimit !== undefined;
+  const usageLimit: UsageLimit = { limited, reportChatLimit: setChatLimit };
   const allergyProfile = useAllergyProfile();
   const allergies = allergyProfile.profile;
   const profileSectionId = useId();
@@ -36,6 +55,13 @@ export function App({ api }: AppProps) {
   /** Proponer was pressed before «¿Tienes alguna alergia?» was answered: sent once it is. */
   const [proposalHeld, setProposalHeld] = useState(false);
   const profileSection = useRef<HTMLElement>(null);
+  const shoppingList = useShoppingList();
+  const shoppingListId = useId();
+  const favourites = useFavourites();
+  const favouritesId = useId();
+  /** The Favourite shown in the main area instead of the proposals, which are kept. */
+  const [openedFavourite, setOpenedFavourite] = useState<OpenedFavourite>();
+  const [openPanel, setOpenPanel] = useState<OpenPanel>();
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
 
@@ -70,6 +96,7 @@ export function App({ api }: AppProps) {
   function send() {
     setProposalHeld(false);
     if (isBlank(ingredients)) return;
+    setOpenedFavourite(undefined);
     setSentIngredients(ingredients);
     proposals.propose({ ingredients, allergies });
   }
@@ -86,8 +113,17 @@ export function App({ api }: AppProps) {
     if (heldOnProfile) send();
   }
 
+  function togglePanel(panel: OpenPanel) {
+    if (openPanel === panel) {
+      setOpenPanel(undefined);
+      return;
+    }
+    if (profileDrawerOpen) closeProfileDrawer();
+    setOpenPanel(panel);
+  }
+
   return (
-    <div className="mesa">
+    <div className={openPanel === undefined ? "mesa" : "mesa mesa-panel-open"}>
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
         <AllergyProfileChip
@@ -96,7 +132,26 @@ export function App({ api }: AppProps) {
           drawerOpen={profileDrawerOpen}
           onToggleDrawer={() => {
             if (profileDrawerOpen) closeProfileDrawer();
-            else setProfileDrawerOpen(true);
+            else {
+              setOpenPanel(undefined);
+              setProfileDrawerOpen(true);
+            }
+          }}
+        />
+        <PanelChip
+          label={`🛒 Lista (${String(shoppingList.items.filter((item) => !item.checked).length)})`}
+          controls={shoppingListId}
+          open={openPanel === "shopping"}
+          onToggle={() => {
+            togglePanel("shopping");
+          }}
+        />
+        <PanelChip
+          label={`☆ Favoritas (${String(favourites.items.length)})`}
+          controls={favouritesId}
+          open={openPanel === "favourites"}
+          onToggle={() => {
+            togglePanel("favourites");
           }}
         />
       </header>
@@ -129,10 +184,10 @@ export function App({ api }: AppProps) {
         >
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
           <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
-          <p className="allergy-note">
+          <p className="panel-note">
             No podemos tener en cuenta otras alergias. Revisa siempre las etiquetas.
           </p>
-          <p className="allergy-note">
+          <p className="panel-note">
             Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
           </p>
           {/* While the first proposal waits on the profile, this is its save: shown at every width. */}
@@ -151,9 +206,9 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
-        {limited && (
+        {activeLimit !== undefined && (
           <p role="alert" className="banner banner-amber">
-            Demasiadas peticiones seguidas; espera unos minutos.
+            {usageLimitCopy(activeLimit)}
           </p>
         )}
         {allergyPromptShown && (
@@ -162,28 +217,86 @@ export function App({ api }: AppProps) {
             onYes={() => {
               closeAllergyPrompt();
               focusProfileOnOpen.current = true;
+              setOpenPanel(undefined);
               setProfileDrawerOpen(true);
             }}
             onDismiss={skipAllergyPrompt}
           />
         )}
         <UsageLimitContext value={usageLimit}>
-          <ProposalsView
-            state={proposals.state}
-            onStop={() => {
-              proposals.stop();
-            }}
-            onRetry={propose}
-            onEditList={() => {
-              listField.current?.focus();
-            }}
-            api={api}
-            allergies={allergies}
-          />
+          <AddToShoppingListContext value={shoppingList.add}>
+            <FavouritesContext value={favourites}>
+              {openedFavourite !== undefined && (
+                <section aria-label="Favorita" className="favourite-view">
+                  <button
+                    type="button"
+                    className="proposal-back"
+                    onClick={() => {
+                      setOpenedFavourite(undefined);
+                    }}
+                  >
+                    Volver
+                  </button>
+                  <RecipeWorkbench
+                    key={openedFavourite.key}
+                    api={api}
+                    card={openedFavourite.card}
+                    allergies={allergies}
+                  />
+                </section>
+              )}
+              {/* Kept mounted while a Favourite is open, so «Volver» finds them as they were. */}
+              <div hidden={openedFavourite !== undefined}>
+                <ProposalsView
+                  state={proposals.state}
+                  onStop={() => {
+                    proposals.stop();
+                  }}
+                  onRetry={propose}
+                  onEditList={() => {
+                    listField.current?.focus();
+                  }}
+                  api={api}
+                  allergies={allergies}
+                />
+              </div>
+            </FavouritesContext>
+          </AddToShoppingListContext>
         </UsageLimitContext>
       </main>
+      <ShoppingListPanel
+        id={shoppingListId}
+        open={openPanel === "shopping"}
+        list={shoppingList}
+        onClose={() => {
+          setOpenPanel(undefined);
+        }}
+      />
+      <FavouritesPanel
+        id={favouritesId}
+        open={openPanel === "favourites"}
+        favourites={favourites}
+        allergies={allergies}
+        onOpen={(favourite) => {
+          // A snapshot of the snapshot: removing the Favourite leaves the view open.
+          setOpenedFavourite((opened) => ({
+            card: favourite.card,
+            key: (opened?.key ?? 0) + 1,
+          }));
+          setOpenPanel(undefined);
+        }}
+        onClose={() => {
+          setOpenPanel(undefined);
+        }}
+      />
     </div>
   );
+}
+
+/** A Favourite open in the main area. A new `key` starts a new Adaptation Chat. */
+interface OpenedFavourite {
+  card: ShownRecipeCard;
+  key: number;
 }
 
 const EMPTY_LIST = "Escribe al menos un ingrediente.";
@@ -197,11 +310,10 @@ function tooLongMessage(state: ProposalsState, ingredients: string): string | un
   return `La lista es demasiado larga (${String(length)}/${String(INGREDIENT_LIST_MAX)} caracteres). Recórtala un poco.`;
 }
 
-/** When our usage limit lets the Person propose again, if the last request hit it. */
-function usageLimitResetAt(state: ProposalsState): string | undefined {
-  return state.status === "settled" && state.outcome.type === "usage_limit"
-    ? state.outcome.resetAt
-    : undefined;
+/** The usage limit the last proposals request hit, if it did. */
+function proposalsLimit(state: ProposalsState): ActiveUsageLimit | undefined {
+  if (state.status !== "settled" || state.outcome.type !== "usage_limit") return undefined;
+  return limitOf(state.outcome);
 }
 
 /**

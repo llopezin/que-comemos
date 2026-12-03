@@ -121,16 +121,17 @@ describe("api.adaptRecipe", () => {
     });
   });
 
-  it("resolves to usage_limit with resetAt on our 429", async () => {
+  it("resolves to usage_limit with its scope and resetAt on our 429", async () => {
     const resetAt = "2026-01-01T00:00:20.000Z";
     const fetch: Fetch = () =>
       Promise.resolve(
-        Response.json({ error: "usage_limit", scope: "ip", resetAt }, { status: 429 }),
+        Response.json({ error: "usage_limit", scope: "person", resetAt }, { status: 429 }),
       );
     const { api, onEvent } = setup(fetch);
 
     expect(await api.adaptRecipe(request, new AbortController().signal, onEvent)).toEqual({
       type: "usage_limit",
+      scope: "person",
       resetAt,
     });
   });

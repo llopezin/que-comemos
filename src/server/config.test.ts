@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MODEL_PRICES } from "./ai/config";
 import { loadConfig } from "./config";
 
 describe("loadConfig", () => {
@@ -32,6 +33,25 @@ describe("loadConfig", () => {
       captureContent: false,
       ai: loadConfig({}).ai,
       ipFloor: { limit: 30, windowMs: 600_000 },
+      usageLimit: { dailyUsd: 0.25, timeZone: "Europe/Madrid" },
+    });
+  });
+
+  describe("model prices", () => {
+    it.each(Object.keys(MODEL_PRICES))("accepts %s for either route", (model) => {
+      expect(() => loadConfig({ RECIPES_MODEL: model, ADAPTATION_MODEL: model })).not.toThrow();
+    });
+
+    it("refuses a RECIPES_MODEL with no price, so the server won't start", () => {
+      expect(() => loadConfig({ RECIPES_MODEL: "claude-unpriced-1" })).toThrow(
+        /RECIPES_MODEL.*claude-unpriced-1.*no price/,
+      );
+    });
+
+    it("refuses an ADAPTATION_MODEL with no price, so the server won't start", () => {
+      expect(() => loadConfig({ ADAPTATION_MODEL: "claude-unpriced-1" })).toThrow(
+        /ADAPTATION_MODEL.*claude-unpriced-1.*no price/,
+      );
     });
   });
 
