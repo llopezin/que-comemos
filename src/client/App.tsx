@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import type { ProfileEntryId } from "../shared/allergens";
+import { useEffect, useId, useRef, useState } from "react";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
+import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
+import { AllergyProfileChip } from "./AllergyProfileChip";
+import { AllergyPrompt } from "./AllergyPrompt";
+import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
 import { ProposalsView } from "./ProposalsView";
+import { useAllergyProfile } from "./useAllergyProfile";
 import { useProposals, type ProposalsState } from "./useProposals";
-
-/** The Allergy Profile until the profile checklist lands. */
-const NO_ALLERGIES: readonly ProfileEntryId[] = [];
 
 export interface AppProps {
   api: Api;
@@ -21,8 +22,26 @@ export function App({ api }: AppProps) {
   /** The list as last sent: the server's answer about it is shown only until it changes. */
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
-  const allergies = NO_ALLERGIES;
   const limited = useUntil(usageLimitResetAt(proposals.state));
+  const allergyProfile = useAllergyProfile();
+  const allergies = allergyProfile.profile;
+  const profileSectionId = useId();
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [allergyPromptShown, setAllergyPromptShown] = useState(() => !isPromptDone());
+  const profileSection = useRef<HTMLElement>(null);
+  /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
+  const focusProfileOnOpen = useRef(false);
+
+  useEffect(() => {
+    if (!profileDrawerOpen || !focusProfileOnOpen.current) return;
+    focusProfileOnOpen.current = false;
+    profileSection.current?.querySelector("input")?.focus();
+  }, [profileDrawerOpen]);
+
+  function closeAllergyPrompt() {
+    markPromptDone();
+    setAllergyPromptShown(false);
+  }
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -31,6 +50,7 @@ export function App({ api }: AppProps) {
     }
     setEmptyListTried(false);
     setSentIngredients(ingredients);
+    if (allergyPromptShown) closeAllergyPrompt();
     proposals.propose({ ingredients, allergies });
   }
 
@@ -38,8 +58,14 @@ export function App({ api }: AppProps) {
     <div className="mesa">
       <header className="mesa-header">
         <h1>¿Qué cocino con esto?</h1>
-        {/* The Allergy Profile chip lands here. */}
-        <div className="mesa-profile-chip" />
+        <AllergyProfileChip
+          profile={allergies}
+          controls={profileSectionId}
+          drawerOpen={profileDrawerOpen}
+          onToggleDrawer={() => {
+            setProfileDrawerOpen((open) => !open);
+          }}
+        />
       </header>
       <aside className="mesa-sidebar">
         <section aria-labelledby="ingredient-list-heading">
@@ -61,8 +87,29 @@ export function App({ api }: AppProps) {
             }
           />
         </section>
-        <section aria-labelledby="allergy-profile-heading">
+        <section
+          ref={profileSection}
+          id={profileSectionId}
+          aria-labelledby="allergy-profile-heading"
+          className={profileDrawerOpen ? "allergy-drawer drawer-open" : "allergy-drawer"}
+        >
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
+          <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
+          <p className="allergy-note">
+            No podemos tener en cuenta otras alergias. Revisa siempre las etiquetas.
+          </p>
+          <p className="allergy-note">
+            Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
+          </p>
+          <button
+            type="button"
+            className="drawer-close"
+            onClick={() => {
+              setProfileDrawerOpen(false);
+            }}
+          >
+            Listo
+          </button>
         </section>
       </aside>
       <main className="mesa-main">
@@ -75,6 +122,16 @@ export function App({ api }: AppProps) {
           <p role="alert" className="banner banner-amber">
             Demasiadas peticiones seguidas; espera unos minutos.
           </p>
+        )}
+        {allergyPromptShown && (
+          <AllergyPrompt
+            onYes={() => {
+              closeAllergyPrompt();
+              focusProfileOnOpen.current = true;
+              setProfileDrawerOpen(true);
+            }}
+            onDismiss={closeAllergyPrompt}
+          />
         )}
         <ProposalsView state={proposals.state} onRetry={propose} />
       </main>
