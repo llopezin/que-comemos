@@ -3,7 +3,7 @@
 // app's AI Client, which stays the app's only Claude path.
 import Anthropic from "@anthropic-ai/sdk";
 import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
-import { ZERO_USAGE, type Usage } from "../../src/server/ai-client";
+import type { Usage } from "../../src/server/ai-client";
 import type { ModelRecipeCard } from "../../src/shared/recipes";
 import {
   JUDGE_OUTPUT_SCHEMA,
@@ -150,7 +150,6 @@ async function callJudge(
   return {
     scores,
     usage: {
-      ...ZERO_USAGE,
       inputTokens: message.usage.input_tokens,
       outputTokens: message.usage.output_tokens,
       cacheReadInputTokens: message.usage.cache_read_input_tokens ?? 0,
