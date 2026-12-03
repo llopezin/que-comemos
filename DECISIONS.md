@@ -17,7 +17,7 @@ Borrador. Las decisiones con detalle están en [`docs/adr/`](docs/adr/). Los res
 
 ## Coste estimado (supuesto)
 
-**Supuesto, pendiente de medir** ([#4](https://github.com/llopezin/que-comemos/issues/4)): Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación, ambos con effort `low`, unos **1.400 USD al mes para 1.000 personas al día** (horquilla de 800 a 3.900 USD). Supone 1,5 propuestas y 4 turnos por persona y día, un 95 % de aciertos de caché y precios de lista del 2026-12-02. La salida (fichas y thinking) es casi toda la factura, así que la caché solo ahorra un 15–21 %. La pareja la confirman las evals.
+**Supuesto, pendiente de medir** ([#4](https://github.com/llopezin/que-comemos/issues/4)): Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación, ambos con effort `low`, unos **1.400 USD al mes para 1.000 personas al día** (horquilla de 800 a 3.900 USD). Supone 1,5 propuestas y 4 turnos por persona y día, un 95 % de aciertos de caché y precios de lista del 2026-12-02. La salida (fichas y thinking) es casi toda la factura, así que la caché solo ahorra un 15–21 %. Las evals tienen que confirmar la pareja.
 
 <!-- PENDIENTE: First Eval Run -->
 
@@ -41,13 +41,13 @@ Para la primera Eval Run:
 ## Lo que se dejó fuera
 
 - Cuentas, sincronización entre dispositivos y base de datos.
-- Markdown en la conversación: el texto del modelo se muestra como texto plano, sin Markdown saneado, para no abrir una vía de inyección de HTML por un texto que viene del modelo.
+- Markdown en la conversación: las respuestas del modelo se muestran como texto plano con saltos de línea, y el prompt pide no usar Markdown ni listas. Así no aparece Markdown en bruto ni HTML, sin añadir un renderizador de Markdown saneado ni su superficie.
 - Varias instancias del servidor: los contadores son en memoria.
 - Evals en CI y tests E2E con Playwright (ver «10 horas más»).
 
 ## Consecuencias aceptadas
 
-- **Reintentos invisibles para la persona:** el servidor reintenta 429, 529, 5xx y errores de conexión antes del primer evento, y la persona solo ve que tarda. En la conversación, los reintentos se paran en el primer evento que llega a la persona; después, un corte se muestra como corte y no se reintenta.
+- **Reintentos invisibles para la persona:** el servidor reintenta 408, 409, 429, 529, 5xx y errores de conexión antes del primer evento, y la persona solo ve que tarda. En la conversación, los reintentos se paran en el primer evento que llega a la persona; después, un corte se muestra como corte y no se reintenta.
 - **Límites en memoria:** el límite por IP y el límite de uso por persona se pierden al reiniciar el servidor. Borrar la cookie reinicia el límite por persona; el límite por IP sigue acotando el abuso.
 - **Perfil y favoritas por dispositivo:** el perfil de alergias, las favoritas y la lista de la compra viven en `localStorage` y se pierden al borrar los datos del sitio.
 - Una respuesta solo de texto cortada por `max_tokens` se muestra como cortada.

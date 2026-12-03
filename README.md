@@ -173,7 +173,7 @@ Códigos de salida:
 
 - **0:** la puerta pasó en todas las ejecuciones de todos los casos.
 - **1:** falló en alguna (o se pidió `--update-baseline` con la puerta fallada). El informe se escribe igual.
-- **2:** no se ejecutó nada: argumentos no válidos, falta la clave, un caso mal formado o repetido, o un `--case` desconocido.
+- **2:** no se ejecutó nada: argumentos no válidos, falta la clave, un caso mal formado o repetido, ningún caso, un `--case` desconocido o `--update-baseline` junto con `--case`.
 
 **Salida:** un resumen en Markdown en la salida estándar (por caso: puerta, porcentajes, medias del juez, coste y latencia, y avisos ⚠ frente a la Baseline). Los logs del cliente de IA van a la salida de error. El informe completo, en JSON, va a `evals/reports/<runId>.json` (no se sube al repositorio), donde `runId` es la fecha y hora más el sha corto de git, p. ej. `20261203T101500Z-abc1234`. Lleva por ejecución cada comprobación, las puntuaciones del juez con su justificación, los conflictos en bruto y los descartes, las fichas mostradas, los tokens, el coste estimado, el tiempo hasta el primer token, la latencia y el id de la traza. Cada informe está etiquetado con el sha, la versión del prompt y el modelo de cada ruta, y el modelo y la versión de la rúbrica del juez.
 
@@ -181,7 +181,7 @@ Códigos de salida:
 
 ### Baseline y avisos
 
-La Baseline es `evals/baseline.json`, y se sube al repositorio. Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
+La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la crea la primera Eval Run ([#22](https://github.com/llopezin/que-comemos/issues/22)). Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
 
 Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja un porcentaje en al menos una ejecución, cuando la media del juez baja 0,5 o más, o cuando el coste o la latencia p50 suben un 25 % o más. Los avisos no cambian el código de salida. Un caso cuya `version` no coincide con la de la Baseline sale como «no comparable».
 
