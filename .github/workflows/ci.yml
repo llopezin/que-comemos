@@ -55,13 +55,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # Starts the bundled server with no API key and no collector, then checks
-      # it serves the client and answers health.
+      # Starts the bundled server with no API key and an unreachable collector
+      # (nothing listens on 127.0.0.1:4318 in CI), then checks it serves the
+      # client and answers health.
       - name: Smoke test the bundled server
         env:
           PORT: "8787"
           ANTHROPIC_API_KEY: ""
-          OTEL_EXPORTER_OTLP_ENDPOINT: ""
+          OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318"
         run: |
           setsid pnpm start > "$RUNNER_TEMP/server.log" 2>&1 &
           server_pid=$!
