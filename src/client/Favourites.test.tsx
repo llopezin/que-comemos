@@ -3,8 +3,9 @@ import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
-import { chatCard, success } from "../../test/support/scenarios";
+import { cards, chatCard, success } from "../../test/support/scenarios";
 import { FAVOURITES_KEY } from "./favourites-storage";
+import { DISCLAIMER } from "./RecipeCard";
 
 type Person = ReturnType<typeof userEvent.setup>;
 
@@ -88,4 +89,69 @@ describe("Favourites", () => {
       "Tortilla de patatas · 35 min · 4 raciones",
     ]);
   });
+
+  it("removes a Favourite from the panel", async () => {
+    const { person } = await propose();
+    await openRecipe(person, "Tortilla de patatas");
+    await person.click(screen.getByRole("button", { name: SAVE }));
+    await openRecipe(person, "Revuelto de champiñones");
+    await person.click(screen.getByRole("button", { name: SAVE }));
+    await openPanel(person);
+
+    await person.click(within(panel()).getByRole("button", { name: "Quitar Tortilla de patatas" }));
+
+    expect(favourites()).toEqual(["Revuelto de champiñones · 15 min · 2 raciones"]);
+    expect(chip().textContent).toBe("☆ Favoritas (1)");
+  });
+
+  it("opens a Favourite as a full card with a new chat, and «Volver» returns to the proposals as they were", async () => {
+    const { person } = await propose();
+    await openRecipe(person, "Tortilla de patatas");
+    await person.click(screen.getByRole("button", { name: SAVE }));
+    await openRecipe(person, "Revuelto de champiñones");
+    await openPanel(person);
+
+    await person.click(within(panel()).getByRole("button", { name: "Abrir Tortilla de patatas" }));
+
+    expect(screen.queryByRole("tablist", { name: "Propuestas" })).toBeNull();
+    const card = screen.getByRole("article");
+    within(card).getByRole("heading", { name: "Tortilla de patatas" });
+    within(card).getByRole("region", { name: "Tienes (2)" });
+    within(card).getByRole("region", { name: "Te falta (2)" });
+    expect(within(card).getByRole("list", { name: "Pasos" }).children).toHaveLength(3);
+    within(within(card).getByRole("region", { name: "Alérgenos" })).getByText("Huevo");
+    within(card).getByText(DISCLAIMER);
+    expect(screen.getByRole("log", { name: "Chat de la receta" }).children).toHaveLength(0);
+    screen.getByRole("button", { name: SAVED });
+
+    await person.click(screen.getByRole("button", { name: "Volver" }));
+
+    expect(
+      screen.getByRole("tab", { name: "Revuelto de champiñones" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    screen.getByRole("heading", { name: "Revuelto de champiñones" });
+  });
+
+  it("opens a stored Favourite with no proposals, and adapting it leaves the snapshot until Guardar", async () => {
+    localStorage.setItem(FAVOURITES_KEY, JSON.stringify([stored("fav-1", tortilla)]));
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(chatCard.scripts);
+    renderApp({ deps: { aiClientFactory: () => ai } });
+    await openPanel(person);
+    await person.click(within(panel()).getByRole("button", { name: "Abrir Tortilla de patatas" }));
+
+    await adapt(person, chatCard.message);
+    await screen.findByText("4 raciones");
+
+    expect(storedServings()).toEqual([2]);
+    await person.click(screen.getByRole("button", { name: SAVE }));
+    expect(storedServings()).toEqual([2, 4]);
+  });
 });
+
+/** The Tortilla as the browser shows it: with the Allergen Check's union. */
+const tortilla = { ...cards.tortilla, allergens: ["eggs"] };
+
+function stored(id: string, card: unknown) {
+  return { id, savedAt: "2026-12-01T10:00:00.000Z", card };
+}
