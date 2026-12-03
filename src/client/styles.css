@@ -5,7 +5,9 @@
 
 body {
   margin: 0;
-  font: 15px/1.45 system-ui, sans-serif;
+  font:
+    15px/1.45 system-ui,
+    sans-serif;
   color: #222;
   background: #faf7f2;
 }
