@@ -218,4 +218,29 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Coste por propuesta de recetas")).toEqual(["0.0200 USD", "0.0030 USD"]);
     expect(row(stdout, "Coste por turno de adaptación")).toEqual(["0.0050 USD", "0.0050 USD"]);
   });
+
+  it("shows a dash where a variant ran no case of a route, and «sin precio» for an unpriced model", async () => {
+    const a = await writeReport("a.json", reportA());
+    const onlyProposals = buildReport(
+      new Date("2026-12-03T12:00:00Z"),
+      tagsFor("20261203T120000Z-ccc3333", "modelo-sin-precio", "claude-sonnet-5-5"),
+      [
+        caseRuns("01-lista-normal", "recipes", [], [
+          { checks: { schema_valid: true }, costUsd: null, ttftMs: null },
+        ]),
+      ],
+    );
+    const c = await writeReport("c.json", onlyProposals);
+
+    const { exitCode, stdout } = await compare([a, c]);
+
+    expect(exitCode).toBe(0);
+    expect(row(stdout, "Se aplicó update_recipe con una ficha válida")).toEqual(["2/2", "—"]);
+    expect(row(stdout, "Juez: Respeta la petición")).toEqual(["4.50", "—"]);
+    expect(row(stdout, "Primer token p50, propuesta")).toEqual(["0.9 s", "—"]);
+    expect(row(stdout, "Latencia p50, turno de adaptación")).toEqual(["2.5 s", "—"]);
+    expect(row(stdout, "Coste por propuesta de recetas")).toEqual(["0.0200 USD", "sin precio"]);
+    expect(row(stdout, "Coste por turno de adaptación")).toEqual(["0.0050 USD", "—"]);
+    expect(stdout).not.toContain("NaN");
+  });
 });
