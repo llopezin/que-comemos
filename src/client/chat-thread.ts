@@ -1,5 +1,6 @@
 // The Adaptation Chat thread as the browser keeps it, and the window it sends
 // with each turn (ADR 0004).
+import type { AllergenId } from "../shared/allergens";
 import {
   ASSISTANT_TEXT_MAX,
   CHAT_WINDOW_MAX_ENTRIES,
@@ -13,7 +14,14 @@ export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut";
 
 export type ChatMessage =
   | { role: "person"; text: string }
-  | { role: "assistant"; text: string; status: ReplyStatus; notApplied?: NotAppliedReason }
+  | {
+      role: "assistant";
+      text: string;
+      status: ReplyStatus;
+      notApplied?: NotAppliedReason;
+      /** The Allergen Check's conflicts when `notApplied` is `allergen`. Never sent to Claude. */
+      conflicts?: readonly AllergenId[];
+    }
   /** A message from the app itself, e.g. a failure. Never sent to Claude. */
   | { role: "app"; text: string };
 

@@ -24,6 +24,7 @@ import {
 } from "../ai-client";
 import {
   createCallLog,
+  createUnrecognisedIngredientsCounter,
   validatedCall,
   type CallLog,
   type Logged,
@@ -162,8 +163,6 @@ function createCounters(meter: Meter) {
     allergenRejections: meter.createCounter("quecomemos.recipe.allergen_rejections", {
       description: "Proposed Recipe Cards the Allergen Check discarded",
     }),
-    unrecognisedIngredients: meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {
-      description: "Ingredient lines the allergen dictionary did not recognise",
-    }),
+    unrecognisedIngredients: createUnrecognisedIngredientsCounter(meter),
   };
 }

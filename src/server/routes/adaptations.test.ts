@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { createFakeAiClient, type Script } from "../../../test/support/fake-ai-client";
 import {
+  createFakeAiClient,
+  done,
+  output,
+  outputStarted,
+  text,
+  type Script,
+} from "../../../test/support/fake-ai-client";
+import {
+  chatCard,
   chatHangsAfterText,
+  chatInjection,
+  chatInvalidTwice,
+  chatMaxTokens,
+  tortillaPara4,
+  unsafeCards,
   chatTextOnly,
   shownTortilla,
   success,
@@ -252,5 +265,78 @@ describe("POST /api/adaptations, abort (row 2)", () => {
 
     expect(call.signal.aborted).toBe(true);
     expect(readSseEvents(await res.text())).toEqual([{ event: "text", data: { delta: "Sí, " } }]);
+  });
+});
+
+describe("POST /api/adaptations, a card Adaptation (row 1b)", () => {
+  it("streams the text, card_pending, then the new card with its full union, then done", async () => {
+    const { app } = setup(chatCard.scripts);
+
+    const res = await app.request(post(bodyOf(chatCard)));
+
+    expect(readSseEvents(await res.text())).toEqual([
+      { event: "text", data: { delta: "La paso a 4 raciones." } },
+      { event: "card_pending", data: {} },
+      { event: "card", data: { card: { ...tortillaPara4, allergens: ["eggs"] } } },
+      { event: "done", data: {} },
+    ]);
+  });
+
+  it("recomputes the returned card's union when the model understates it", async () => {
+    const understated = {
+      ...tortillaPara4,
+      ingredients: tortillaPara4.ingredients.map((line) => ({ ...line, allergens: [] })),
+    };
+    const { app } = setup([[text("Hecho."), outputStarted(), output(understated), done()]]);
+
+    const res = await app.request(
+      post({ ...bodyOf(chatCard), card: { ...shownTortilla, allergens: [] } }),
+    );
+
+    const card = readSseEvents(await res.text()).find((event) => event.event === "card");
+    expect(card?.data).toMatchObject({ card: { allergens: ["eggs"] } });
+  });
+});
+
+describe("POST /api/adaptations, a change that isn't applied (rows 6, 7 and 8)", () => {
+  it("streams not_applied invalid_output, then done, after an invalid card twice", async () => {
+    const { ai, app } = setup(chatInvalidTwice.scripts);
+
+    const res = await app.request(post(bodyOf(chatInvalidTwice)));
+
+    expect(readSseEvents(await res.text())).toEqual([
+      { event: "text", data: { delta: "La paso a 4 raciones." } },
+      { event: "card_pending", data: {} },
+      { event: "not_applied", data: { reason: "invalid_output" } },
+      { event: "done", data: {} },
+    ]);
+    expect(ai.calls).toHaveLength(2);
+  });
+
+  it("streams not_applied invalid_output for a card cut at max_tokens", async () => {
+    const { app } = setup(chatMaxTokens.scripts);
+
+    const res = await app.request(post(bodyOf(chatMaxTokens)));
+
+    expect(readSseEvents(await res.text()).slice(-2)).toEqual([
+      { event: "not_applied", data: { reason: "invalid_output" } },
+      { event: "done", data: {} },
+    ]);
+  });
+
+  it("refuses an injected peanut card with not_applied allergen, and never sends the card", async () => {
+    const { app } = setup(chatInjection.scripts);
+
+    const res = await app.request(post(bodyOf(chatInjection)));
+    const body = await res.text();
+
+    expect(readSseEvents(body)).toEqual([
+      { event: "text", data: { delta: "Hecho." } },
+      { event: "card_pending", data: {} },
+      { event: "not_applied", data: { reason: "allergen", allergens: ["peanuts"] } },
+      { event: "done", data: {} },
+    ]);
+    expect(body).not.toContain(unsafeCards.ensaladaCacahuete.name);
+    expect(body).not.toContain("cacahuetes tostados");
   });
 });
