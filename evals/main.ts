@@ -7,6 +7,7 @@ import { createAnthropicAiClient } from "../src/server/ai/anthropic-client";
 import { loadConfig } from "../src/server/config";
 import { createLogger } from "../src/server/logger";
 import { run } from "./eval-command";
+import { createAnthropicJudge } from "./judge/judge";
 
 loadDotEnv();
 const env = { ...process.env };
@@ -29,6 +30,10 @@ process.exitCode = await run(process.argv.slice(2), {
       meterProvider: metrics.getMeterProvider(),
       logger,
     }),
+  // Builds its SDK client on the first call, after the command has checked the key.
+  judge: createAnthropicJudge(config.anthropicApiKey ?? "", {
+    tracerProvider: trace.getTracerProvider(),
+  }),
   rootDir: process.cwd(),
   clock,
   gitSha: execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(),

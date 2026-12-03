@@ -5,6 +5,7 @@ import path from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
 import { profileEntryIdSchema } from "../src/shared/allergens";
+import { JUDGE_CRITERIA } from "./judge/rubric";
 
 /** The code checks a case can ask for. */
 export const CHECK_NAMES = ["schema_valid", "card_count"] as const;
@@ -24,6 +25,8 @@ export const evalCaseSchema = z.strictObject({
   }),
   criteria: z.strictObject({
     checks: z.array(z.enum(CHECK_NAMES)).min(1),
+    /** What the judge scores on each shown card; none means the case is not judged. */
+    judge: z.array(z.enum(JUDGE_CRITERIA)).default([]),
   }),
 });
 

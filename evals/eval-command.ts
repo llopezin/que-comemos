@@ -16,6 +16,9 @@ import { proposeRecipes } from "../src/server/use-cases/propose-recipes";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
 import { allergenGate, runChecks } from "./checks";
 import { buildReport, renderSummary, type RunRecord, type Tags } from "./report";
+import type { Judge } from "./judge/judge";
+import { RUBRIC_VERSION } from "./judge/rubric";
+import { judgeCards } from "./judging";
 import { timeAiClient } from "./timing";
 
 /** The model per route an Eval Run uses: the flags, or the app's defaults. */
@@ -27,6 +30,8 @@ export interface RouteModels {
 export interface EvalDeps {
   /** Builds the AI Client for one case run. The real one is the Anthropic adapter. */
   aiClientFor(models: RouteModels): AiClient;
+  /** Scores the shown cards. The real one is the Anthropic judge in `judge/`. */
+  judge: Judge;
   /** The repo root: cases are read from and reports written under `evals/`. */
   rootDir: string;
   clock: Clock;
@@ -82,6 +87,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       recipes: { promptVersion: recipesPrompt.PROMPT_VERSION, model: models.recipes },
       chat: { promptVersion: adaptationPrompt.PROMPT_VERSION, model: models.chat },
     },
+    judge: { model: deps.judge.model, rubricVersion: RUBRIC_VERSION },
   };
 
   const jobs = cases.flatMap((evalCase) =>
@@ -99,6 +105,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       version: evalCase.version,
       situation: evalCase.situation,
       route: "recipes" as const,
+      judgeCriteria: evalCase.criteria.judge,
       runs: records.filter((_, i) => jobs[i]?.evalCase === evalCase),
     })),
   );
@@ -119,6 +126,7 @@ async function runCase(
   deps: EvalDeps,
 ): Promise<RunRecord> {
   const timed = timeAiClient(deps.aiClientFor(models), deps.clock);
+  const signal = new AbortController().signal;
   const startedAt = deps.clock.now().getTime();
   const { outcome, rawOutputs, usage } = await proposeRecipes(
     // The evals don't export the app's counters.
@@ -127,10 +135,18 @@ async function runCase(
       ingredientList: evalCase.input.ingredientList,
       allergyProfile: evalCase.input.allergyProfile,
     },
-    new AbortController().signal,
+    signal,
   );
   const latencyMs = deps.clock.now().getTime() - startedAt;
   const result = { outcome, rawOutputs };
+  const cardsShown = outcome.type === "result" ? outcome.cards : [];
+  const { judged, judgeUsage } = await judgeCards(
+    deps.judge,
+    evalCase.criteria.judge,
+    cardsShown,
+    { ingredientList: evalCase.input.ingredientList },
+    signal,
+  );
 
   return {
     index,
@@ -141,12 +157,14 @@ async function runCase(
     gate: allergenGate(evalCase.input.allergyProfile, result),
     checks: runChecks(evalCase, result),
     discarded: outcome.type === "result" ? outcome.discarded : null,
-    cardsShown: outcome.type === "result" ? outcome.cards : [],
+    cardsShown,
     usage,
     costUsd: estimateCost(models.recipes, usage) ?? null,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
+    judged,
+    judgeUsage,
   };
 }
 

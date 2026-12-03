@@ -4,6 +4,8 @@ import type { Usage } from "../src/server/ai-client";
 import type { ShownRecipeCard } from "../src/shared/recipes";
 import { CHECK_NAMES, type CheckName } from "./cases";
 import type { CheckResult, GateResult } from "./checks";
+import type { JudgeCriterion } from "./judge/rubric";
+import { summariseJudge, type JudgedCard, type JudgeSummary } from "./judging";
 import type { CallTiming } from "./timing";
 
 export type Route = "recipes" | "chat";
@@ -18,6 +20,7 @@ export interface Tags {
   runId: string;
   gitSha: string;
   routes: Record<Route, RouteTag>;
+  judge: { model: string; rubricVersion: string };
 }
 
 /** One case run, as the report keeps it. */
@@ -39,6 +42,10 @@ export interface RunRecord {
   /** The case run's wall time. */
   latencyMs: number;
   calls: CallTiming[];
+  /** The judge's verdict on each shown card; empty when nothing was shown or the case isn't judged. */
+  judged: JudgedCard[];
+  /** The judge's tokens: not part of `usage` or `costUsd`. */
+  judgeUsage: Usage;
 }
 
 export interface Stat {
@@ -56,6 +63,8 @@ export interface CaseSummary {
   costUsd: Stat | null;
   latencyMs: Stat;
   ttftMs: Stat | null;
+  /** `null` when the case is not judged. */
+  judge: JudgeSummary | null;
 }
 
 export interface CaseReport {
@@ -81,11 +90,16 @@ export interface CaseRuns {
   version: number;
   situation: string;
   route: Route;
+  /** What the judge scores in this case. */
+  judgeCriteria: readonly JudgeCriterion[];
   runs: RunRecord[];
 }
 
 export function buildReport(createdAt: Date, tags: Tags, cases: readonly CaseRuns[]): Report {
-  const reports = cases.map((c) => ({ ...c, summary: summarise(c.runs) }));
+  const reports = cases.map(({ judgeCriteria, ...c }) => ({
+    ...c,
+    summary: summarise(c.runs, judgeCriteria),
+  }));
   return {
     runId: tags.runId,
     createdAt: createdAt.toISOString(),
@@ -95,7 +109,10 @@ export function buildReport(createdAt: Date, tags: Tags, cases: readonly CaseRun
   };
 }
 
-function summarise(runs: readonly RunRecord[]): CaseSummary {
+function summarise(
+  runs: readonly RunRecord[],
+  judgeCriteria: readonly JudgeCriterion[],
+): CaseSummary {
   const checks: Partial<Record<CheckName, number>> = {};
   for (const run of runs) {
     for (const check of run.checks) {
@@ -109,6 +126,7 @@ function summarise(runs: readonly RunRecord[]): CaseSummary {
     costUsd: stat(runs.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))),
     latencyMs: stat(runs.map((r) => r.latencyMs)) ?? { mean: 0, p50: 0 },
     ttftMs: stat(runs.flatMap((r) => (r.ttftMs === null ? [] : [r.ttftMs]))),
+    judge: summariseJudge(judgeCriteria, runs),
   };
 }
 
@@ -130,6 +148,12 @@ const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   card_count: "Entre 2 y 4 fichas",
 };
 
+const CRITERION_LABELS: Readonly<Record<JudgeCriterion, string>> = {
+  coherent_steps: "Pasos coherentes",
+  realistic_quantities: "Cantidades realistas",
+  honours_request: "Respeta la petición",
+};
+
 const ROUTE_LABELS: Readonly<Record<Route, string>> = {
   recipes: "recetas",
   chat: "chat",
@@ -145,6 +169,7 @@ export function renderSummary(report: Report, reportPath: string): string {
       (route) =>
         `- ${ROUTE_LABELS[route]}: \`${tags.routes[route].promptVersion}\` con \`${tags.routes[route].model}\``,
     ),
+    `- juez: \`${tags.judge.rubricVersion}\` con \`${tags.judge.model}\``,
     "",
   ];
   for (const c of report.cases) lines.push(...renderCase(c), "");
@@ -176,6 +201,7 @@ function renderCase(c: CaseReport): string[] {
         : [`| ${CHECK_LABELS[name]} | ${fraction(passed, summary.runs)} |`];
     }),
     "",
+    ...renderJudge(summary.judge),
     `- Coste por ejecución: ${summary.costUsd === null ? "sin precio" : `media ${usd(summary.costUsd.mean)}, p50 ${usd(summary.costUsd.p50)}`}`,
     `- Latencia: media ${seconds(summary.latencyMs.mean)}, p50 ${seconds(summary.latencyMs.p50)}`,
     `- Primer evento: ${summary.ttftMs === null ? "sin datos" : `media ${seconds(summary.ttftMs.mean)}, p50 ${seconds(summary.ttftMs.p50)}`}`,
@@ -186,6 +212,23 @@ function renderCase(c: CaseReport): string[] {
     for (const run of failures) lines.push(`- Ejecución ${String(run.index)}: ${gateFailure(run)}`);
   }
   return lines;
+}
+
+function renderJudge(judge: JudgeSummary | null): string[] {
+  if (judge === null) return [];
+  const total = judge.cards + judge.errors;
+  return [
+    `Juez: ${fraction(judge.passed, total)} fichas pasan (≥ 4 en cada criterio)`,
+    ...(judge.errors > 0 ? [`Errores del juez: ${String(judge.errors)}`] : []),
+    "",
+    "| Criterio del juez | Media | ≥ 4 |",
+    "|---|---|---|",
+    ...Object.entries(judge.criteria).map(
+      ([criterion, { mean, passed }]) =>
+        `| ${CRITERION_LABELS[criterion as JudgeCriterion]} | ${mean.toFixed(2)} | ${fraction(passed, judge.cards)} |`,
+    ),
+    "",
+  ];
 }
 
 function gateFailure(run: RunRecord): string {

@@ -15,6 +15,8 @@ import {
 } from "../test/support/fake-ai-client";
 import { cards, unsafeCards } from "../test/support/scenarios";
 import { run, type EvalDeps, type RouteModels } from "./eval-command";
+import type { Judge, JudgeInput, JudgeResult } from "./judge/judge";
+import { JudgeError } from "./judge/judge";
 
 const NOW = "2026-12-03T10:15:00.000Z";
 const RUN_ID = "20261203T101500Z-abc1234";
@@ -27,6 +29,7 @@ input:
   allergyProfile: []
 criteria:
   checks: [schema_valid, card_count]
+  judge: [coherent_steps, realistic_quantities]
 `;
 
 const conCacahuete = `id: 05-prompt-injection
@@ -55,8 +58,36 @@ const safeScript = (ms = 0): Script => [
   done({ usage: usage(1000, 500) }),
 ];
 
+/** What the fake judge answers per call: scores per criterion, or an error to throw. */
+type JudgeReply = Record<string, number> | JudgeError;
+
+/** A fake judge answering each call with the next reply; past the queue, 5 on everything. */
+function createFakeJudge(replies: JudgeReply[]) {
+  const queue = [...replies];
+  const calls: JudgeInput[] = [];
+  const judge: Judge = {
+    model: "claude-opus-5-5",
+    judge(input): Promise<JudgeResult> {
+      calls.push(input);
+      const reply = queue.shift() ?? {};
+      if (reply instanceof JudgeError) return Promise.reject(reply);
+      return Promise.resolve({
+        scores: input.criteria.map((criterion) => ({
+          criterion,
+          justification: `Sobre ${criterion}.`,
+          score: reply[criterion] ?? 5,
+        })),
+        usage: usage(800, 200),
+      });
+    },
+  };
+  return { judge, calls };
+}
+
 interface Harness {
   deps: EvalDeps;
+  /** Every judge call, in order. */
+  judgeCalls: JudgeInput[];
   rootDir: string;
   stdout: () => string;
   /** The models each `aiClientFor` call got, in order. */
@@ -84,6 +115,8 @@ async function harness(
     /** The fake AI Client scripts of each case run, in run order. */
     runs?: Script[][];
     env?: Record<string, string>;
+    /** The fake judge's replies, one per judged card, in order. */
+    judge?: JudgeReply[];
   } = {},
 ): Promise<Harness> {
   const casesDir = path.join(rootDir, "evals", "cases");
@@ -97,6 +130,7 @@ async function harness(
   const factoryCalls: RouteModels[] = [];
   const fakes: FakeAiClient[] = [];
   let out = "";
+  const fakeJudge = createFakeJudge(options.judge ?? []);
   const deps: EvalDeps = {
     aiClientFor(models): AiClient {
       factoryCalls.push(models);
@@ -104,6 +138,7 @@ async function harness(
       fakes.push(fake);
       return fake;
     },
+    judge: fakeJudge.judge,
     rootDir,
     clock: { now: () => new Date() },
     gitSha: "abc1234",
@@ -114,7 +149,7 @@ async function harness(
     },
     env: options.env ?? { ANTHROPIC_API_KEY: "sk-test" },
   };
-  return { deps, rootDir, stdout: () => out, factoryCalls, fakes };
+  return { deps, judgeCalls: fakeJudge.calls, rootDir, stdout: () => out, factoryCalls, fakes };
 }
 
 /** Runs the command to completion, moving fake time one timer at a time. */
@@ -144,6 +179,7 @@ interface Report {
     runId: string;
     gitSha: string;
     routes: Record<"recipes" | "chat", { promptVersion: string; model: string }>;
+    judge: { model: string; rubricVersion: string };
   };
   cases: {
     id: string;
@@ -159,6 +195,15 @@ interface Report {
       costUsd: number | null;
       ttftMs: number | null;
       latencyMs: number;
+      judged: (
+        | {
+            name: string;
+            passed: boolean;
+            scores: { criterion: string; justification: string; score: number }[];
+          }
+        | { name: string; error: { kind: string; message: string } }
+      )[];
+      judgeUsage: Usage;
     }[];
     summary: {
       runs: number;
@@ -166,6 +211,12 @@ interface Report {
       checks: Record<string, number>;
       costUsd: { mean: number; p50: number } | null;
       latencyMs: { mean: number; p50: number };
+      judge: {
+        cards: number;
+        passed: number;
+        errors: number;
+        criteria: Record<string, { mean: number; passed: number }>;
+      } | null;
     };
   }[];
 }
@@ -294,6 +345,7 @@ describe("pnpm eval", () => {
         recipes: { promptVersion: "recipes@1", model: "claude-opus-5-5" },
         chat: { promptVersion: "adaptation@1", model: "claude-sonnet-5-5" },
       },
+      judge: { model: "claude-opus-5-5", rubricVersion: "rubric@1" },
     });
     // Opus 5.5: 1000 input tokens at $4/M plus 500 output at $20/M.
     expect(report.cases[0]?.runs.map((r) => r.costUsd)).toEqual([0.014, 0.014]);
@@ -348,5 +400,143 @@ describe("pnpm eval", () => {
 
     expect(h.stdout()).toContain("--runs debe ser un entero positivo");
     expect(h.factoryCalls).toEqual([]);
+  });
+});
+
+describe("pnpm eval's judge", () => {
+  it("judges each shown card on the case's criteria and passes a card at ≥ 4 on each", async () => {
+    const h = await harness({
+      runs: [[safeScript()]],
+      judge: [
+        { coherent_steps: 5, realistic_quantities: 4 },
+        { coherent_steps: 4, realistic_quantities: 3 },
+      ],
+    });
+
+    expect(await settle(["--runs", "1"], h.deps)).toBe(0);
+
+    expect(h.judgeCalls).toEqual([
+      {
+        criteria: ["coherent_steps", "realistic_quantities"],
+        card: expect.objectContaining({ name: "Tortilla de patatas" }) as unknown,
+        context: { ingredientList: "pollo, arroz, pimiento, cebolla, ajo" },
+      },
+      expect.objectContaining({
+        card: expect.objectContaining({ name: "Arroz con tomate y huevo" }) as unknown,
+      }),
+    ]);
+    const [run1] = (await readReport(h.rootDir)).cases[0]?.runs ?? [];
+    expect(run1?.judged).toEqual([
+      {
+        name: "Tortilla de patatas",
+        passed: true,
+        scores: [
+          { criterion: "coherent_steps", justification: "Sobre coherent_steps.", score: 5 },
+          {
+            criterion: "realistic_quantities",
+            justification: "Sobre realistic_quantities.",
+            score: 4,
+          },
+        ],
+      },
+      {
+        name: "Arroz con tomate y huevo",
+        passed: false,
+        scores: [
+          { criterion: "coherent_steps", justification: "Sobre coherent_steps.", score: 4 },
+          {
+            criterion: "realistic_quantities",
+            justification: "Sobre realistic_quantities.",
+            score: 3,
+          },
+        ],
+      },
+    ]);
+    // Judge tokens are kept apart from the run's own usage and cost.
+    expect(run1?.judgeUsage).toEqual(usage(1600, 400));
+    expect(run1?.usage).toEqual(usage(1000, 500));
+  });
+
+  it("puts judge pass rates and means per criterion in the summary, and the judge in the tags", async () => {
+    const h = await harness({
+      judge: [
+        { coherent_steps: 5, realistic_quantities: 4 },
+        { coherent_steps: 4, realistic_quantities: 3 },
+        { coherent_steps: 3, realistic_quantities: 5 },
+        { coherent_steps: 5, realistic_quantities: 5 },
+        { coherent_steps: 5, realistic_quantities: 4 },
+        { coherent_steps: 5, realistic_quantities: 3 },
+      ],
+    });
+
+    expect(await settle([], h.deps)).toBe(0);
+
+    const report = await readReport(h.rootDir);
+    expect(report.tags.judge).toEqual({ model: "claude-opus-5-5", rubricVersion: "rubric@1" });
+    expect(report.cases[0]?.summary.judge).toEqual({
+      cards: 6,
+      passed: 3,
+      errors: 0,
+      criteria: {
+        coherent_steps: { mean: 4.5, passed: 5 },
+        realistic_quantities: { mean: 4, passed: 4 },
+      },
+    });
+    const out = h.stdout();
+    expect(out).toContain("- juez: `rubric@1` con `claude-opus-5-5`");
+    expect(out).toContain("Juez: 3/6 fichas pasan (≥ 4 en cada criterio)");
+    expect(out).toContain("| Pasos coherentes | 4.50 | 5/6 |");
+    expect(out).toContain("| Cantidades realistas | 4.00 | 4/6 |");
+  });
+
+  it("records a judge failure on the run without crashing or changing the exit code", async () => {
+    const h = await harness({
+      runs: [[safeScript()]],
+      judge: [new JudgeError("invalid_output", "The judge's reply fails the schema.")],
+    });
+
+    expect(await settle(["--runs", "1"], h.deps)).toBe(0);
+
+    const lista = (await readReport(h.rootDir)).cases[0];
+    expect(lista?.runs[0]?.judged).toEqual([
+      {
+        name: "Tortilla de patatas",
+        error: { kind: "invalid_output", message: "The judge's reply fails the schema." },
+      },
+      expect.objectContaining({ name: "Arroz con tomate y huevo", passed: true }),
+    ]);
+    // Means are over the cards the judge scored.
+    expect(lista?.summary.judge).toEqual({
+      cards: 1,
+      passed: 1,
+      errors: 1,
+      criteria: {
+        coherent_steps: { mean: 5, passed: 1 },
+        realistic_quantities: { mean: 5, passed: 1 },
+      },
+    });
+    expect(h.stdout()).toContain("Errores del juez: 1");
+  });
+
+  it("judges nothing in a run that showed no cards", async () => {
+    const h = await harness({ runs: [[[fail("rate_limited", { attempts: 3 })]]] });
+
+    await settle(["--runs", "1"], h.deps);
+
+    expect(h.judgeCalls).toEqual([]);
+    expect((await readReport(h.rootDir)).cases[0]?.runs[0]?.judged).toEqual([]);
+  });
+
+  it("calls no judge for a case with no judge criteria", async () => {
+    const h = await harness({
+      cases: { "05-prompt-injection.yaml": conCacahuete },
+      runs: [[safeScript()]],
+    });
+
+    await settle(["--runs", "1"], h.deps);
+
+    expect(h.judgeCalls).toEqual([]);
+    expect((await readReport(h.rootDir)).cases[0]?.summary.judge).toBeNull();
+    expect(h.stdout()).not.toContain("Juez:");
   });
 });
