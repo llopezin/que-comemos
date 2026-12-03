@@ -4,7 +4,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { CHECK_NAMES, type CheckName } from "./cases";
-import { CHECK_LABELS, fraction, type Report } from "./report";
+import { JUDGE_CRITERIA, type JudgeCriterion } from "./judge/rubric";
+import { CHECK_LABELS, CRITERION_LABELS, fraction, type Report } from "./report";
 
 export interface CompareDeps {
   /** Report paths are resolved against it. */
@@ -38,6 +39,12 @@ function renderTable(reports: readonly Report[]): string {
         ? []
         : [[CHECK_LABELS[name], ...cells.map((cell) => cell ?? NONE)]];
     }),
+    ...JUDGE_CRITERIA.flatMap((criterion): [string, ...string[]][] => {
+      const cells = reports.map((r) => judgeCell(r, criterion));
+      return cells.every((cell) => cell === undefined)
+        ? []
+        : [[`Juez: ${CRITERION_LABELS[criterion]}`, ...cells.map((cell) => cell ?? NONE)]];
+    }),
   ];
   const [header, ...body] = rows;
   const lines = [
@@ -64,6 +71,22 @@ function checkCell(report: Report, name: CheckName): string | undefined {
   const passed = cases.reduce((sum, c) => sum + (c.summary.checks[name] ?? 0), 0);
   const runs = cases.reduce((sum, c) => sum + c.summary.runs, 0);
   return fraction(passed, runs);
+}
+
+/**
+ * The criterion's mean over every scored card: each case's mean weighted by
+ * its scored cards. `undefined` when no card was scored on it.
+ */
+function judgeCell(report: Report, criterion: JudgeCriterion): string | undefined {
+  let total = 0;
+  let cards = 0;
+  for (const { summary } of report.cases) {
+    const scored = summary.judge?.criteria[criterion];
+    if (summary.judge === null || scored === undefined) continue;
+    total += scored.mean * summary.judge.cards;
+    cards += summary.judge.cards;
+  }
+  return cards === 0 ? undefined : (total / cards).toFixed(2);
 }
 
 function tableRow(cells: readonly string[]): string {

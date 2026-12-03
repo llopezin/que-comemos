@@ -111,7 +111,7 @@ const reportA = (): Report =>
     ]),
     caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
       { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.004, latencyMs: 2000, ttftMs: 300, judged: [{ honours_request: 5 }] },
-      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.006, latencyMs: 3000, ttftMs: 400, judged: [{ honours_request: 4 }] },
+      { checks: { schema_valid: true, adaptation_applied: true }, costUsd: 0.006, latencyMs: 3000, ttftMs: 500, judged: [{ honours_request: 4 }] },
     ]),
   ]);
 
@@ -120,10 +120,10 @@ const reportB = (): Report =>
   buildReport(new Date("2026-12-03T11:00:00Z"), tagsFor("20261203T110000Z-bbb2222", "claude-haiku-5-5", "claude-sonnet-5-5"), [
     caseRuns("01-lista-normal", "recipes", ["coherent_steps", "realistic_quantities"], [
       { checks: { schema_valid: true, card_count: true }, costUsd: 0.002, latencyMs: 2000, ttftMs: 200, judged: [{ coherent_steps: 3, realistic_quantities: 3 }] },
-      { gate: false, checks: { schema_valid: false, card_count: false }, costUsd: 0.004, latencyMs: 1000, ttftMs: 100 },
+      { gate: false, checks: { schema_valid: false, card_count: false }, costUsd: 0.004, latencyMs: 1000, ttftMs: 400 },
     ]),
     caseRuns("04-adaptacion-vegana", "chat", ["honours_request"], [
-      { checks: { schema_valid: true, adaptation_applied: false }, costUsd: 0.005, latencyMs: 2500, ttftMs: 350, judged: [{ honours_request: 2 }] },
+      { checks: { schema_valid: true, adaptation_applied: false }, costUsd: 0.005, latencyMs: 2500, ttftMs: 400, judged: [{ honours_request: 2 }] },
     ]),
   ]);
 
@@ -183,5 +183,16 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Entre 2 y 4 fichas")).toEqual(["2/3", "1/2"]);
     expect(row(stdout, "Se aplicó update_recipe con una ficha válida")).toEqual(["2/2", "0/1"]);
     expect(row(stdout, "Los ingredientes «hay» están en la lista")).toBeUndefined();
+  });
+
+  it("shows each judge criterion's mean over every scored card", async () => {
+    const a = await writeReport("a.json", reportA());
+    const b = await writeReport("b.json", reportB());
+
+    const { stdout } = await compare([a, b]);
+
+    expect(row(stdout, "Juez: Pasos coherentes")).toEqual(["4.25", "3.00"]);
+    expect(row(stdout, "Juez: Cantidades realistas")).toEqual(["3.50", "3.00"]);
+    expect(row(stdout, "Juez: Respeta la petición")).toEqual(["4.50", "2.00"]);
   });
 });
