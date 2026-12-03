@@ -2,8 +2,9 @@
 // (429), the AI Client (503), and what the Person is told about each AI Client failure.
 import type { Context } from "hono";
 import type { AiUnavailableError, UsageLimitError } from "../../shared/proposals";
-import type { AiClient, AiClientErrorKind } from "../ai-client";
+import type { AiClient, AiClientErrorKind, Usage } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
+import { estimateCost } from "../ai/cost";
 import type { AppDeps } from "../deps";
 import type { RouteLimits } from "../limiter";
 import { personIdOf } from "../person-cookie";
@@ -33,6 +34,18 @@ export const AI_ERROR_KINDS: Record<
   stalled: "timeout",
 };
 
+export interface OpenedAiCall {
+  ok: true;
+  aiClient: AiClient;
+  /**
+   * Charges the Person's Usage Limit with the estimated cost of `usage` on
+   * the route's model. Call it as soon as the use case returns, on every
+   * outcome: it needs nothing from the request, so it still works after the
+   * client has gone.
+   */
+  charge(usage: Usage): void;
+}
+
 /**
  * After validation, before any stream: takes from the IP floor (429 `ip`),
  * checks the Person's Usage Limit (429 `person`), then builds the AI Client
@@ -43,13 +56,18 @@ export function openAiCall(
   c: Context,
   deps: AppDeps,
   { ipFloor, usageLimit }: RouteLimits,
-): { ok: true; aiClient: AiClient } | { ok: false; response: Response } {
+  model: string,
+): OpenedAiCall | { ok: false; response: Response } {
   const floor = ipFloor.take(deps.clientIp(c));
   if (!floor.allowed) return { ok: false, response: limited(c, "ip", floor.resetAt) };
-  const budget = usageLimit.check(personIdOf(c));
+  const personId = personIdOf(c);
+  const budget = usageLimit.check(personId);
   if (!budget.allowed) return { ok: false, response: limited(c, "person", budget.resetAt) };
+  const charge = (usage: Usage) => {
+    usageLimit.charge(personId, estimateCost(model, usage) ?? 0);
+  };
   try {
-    return { ok: true, aiClient: deps.aiClientFactory() };
+    return { ok: true, aiClient: deps.aiClientFactory(), charge };
   } catch (error) {
     if (!(error instanceof MissingApiKeyError)) throw error;
     return {

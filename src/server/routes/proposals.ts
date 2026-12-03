@@ -26,15 +26,22 @@ export function proposalsRoute(deps: AppDeps, limits: RouteLimits) {
     if (!validated.ok) return c.json(validated.error, 400);
 
     // 2–3. The IP floor and the Usage Limit (429), then the AI Client (503), before any stream.
-    const opened = openAiCall(c, deps, limits);
+    const opened = openAiCall(c, deps, limits, deps.config.ai.recipesModel);
     if (!opened.ok) return opened.response;
-    const { aiClient } = opened;
+    const { aiClient, charge } = opened;
 
     // 4. Stream. The request's signal aborts the use case and the AI call.
+    // 5. Charge the Usage Limit once the use case returns.
     const signal = c.req.raw.signal;
     const meter = deps.meterProvider.getMeter(METER_NAME);
     return streamSSE(c, async (stream) => {
-      const { outcome } = await proposeRecipes({ aiClient, meter }, validated.request, signal);
+      const { outcome, usage } = await proposeRecipes(
+        { aiClient, meter },
+        validated.request,
+        signal,
+      );
+      // First, on every outcome: an aborted call is charged too.
+      charge(usage);
       const terminal = toEvent(outcome);
       // No event on an abort: the client is gone.
       if (terminal === undefined) return;
