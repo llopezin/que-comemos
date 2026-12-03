@@ -54,7 +54,7 @@ function setUpLoop() {
 function plan(attempt: Attempt<string>, overrides: Partial<CallPlan<string>> = {}) {
   return {
     provider: GROQ,
-    model: "claude-haiku-5-5",
+    model: "openai/gpt-oss-120b",
     maxTokens: 3000,
     reasoningLevel: "low",
     outputType: "json",
@@ -173,7 +173,7 @@ describe("the call loop", () => {
 
     expect(result).toMatchObject({ result: { output: "{}" }, usage: USAGE });
     const names = spans().map((span) => span.name);
-    expect(names).toEqual(["groq.attempt", "chat claude-haiku-5-5"]);
+    expect(names).toEqual(["groq.attempt", "chat openai/gpt-oss-120b"]);
     expect(spans()[1]?.attributes["gen_ai.provider.name"]).toBe("groq");
   });
 });
