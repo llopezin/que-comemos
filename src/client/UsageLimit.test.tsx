@@ -4,8 +4,15 @@
 import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeAiClient, fail, text, type Script } from "../../test/support/fake-ai-client";
-import { success } from "../../test/support/scenarios";
+import {
+  createFakeAiClient,
+  done,
+  fail,
+  output,
+  text,
+  type Script,
+} from "../../test/support/fake-ai-client";
+import { cards, success } from "../../test/support/scenarios";
 import type { Usage } from "../server/ai-client";
 import { renderApp, type RenderAppOptions } from "../../test/support/render-app";
 import { loadConfig } from "../server/config";
@@ -55,6 +62,10 @@ const proponer = () => screen.getByRole<HTMLButtonElement>("button", { name: "Pr
 const messageField = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Tu mensaje" });
 const enviar = () => screen.getByRole<HTMLButtonElement>("button", { name: "Enviar" });
 const chat = () => screen.getByRole("log", { name: "Chat de la receta" });
+const header = () => within(screen.getByRole("banner"));
+const favouritesChip = () => header().getByRole("button", { name: /^☆ Favoritas/ });
+const shoppingListChip = () => header().getByRole("button", { name: /^🛒 Lista/ });
+const panel = (name: string) => screen.getByRole("region", { name });
 
 /** Proposes from the success scenario's list and opens the Tortilla card. */
 async function openTortilla() {
@@ -143,5 +154,101 @@ describe("a Person at their Usage Limit", () => {
     expect(enviar().disabled).toBe(false);
     expect(reintentar.disabled).toBe(false);
     expect(screen.queryByText(PERSON_COPY)).toBeNull();
+  });
+
+  it("keeps the shopping list and Favourites fully usable", async () => {
+    // The first proposal spends the day: 30,000 output tokens on claude-sonnet-5-5 is $0.30.
+    renderWithBudget(0.25, [
+      [
+        output({ cards: [cards.tortilla, cards.revuelto] }),
+        done({ usage: { ...SPENDS_THE_DAY, outputTokens: 30_000 } }),
+      ],
+    ]);
+    await openTortilla();
+    await person.click(screen.getByRole("button", { name: "☆ Guardar" }));
+    await person.click(proponer());
+    await screen.findByText(PERSON_COPY);
+
+    // The opened Favourite: its 🛒 button adds, while Enviar waits for the reset.
+    await person.click(favouritesChip());
+    await person.click(
+      within(panel("Favoritas")).getByRole("button", { name: "Abrir Tortilla de patatas" }),
+    );
+    expect(enviar().disabled).toBe(true);
+    await person.click(screen.getByRole("button", { name: "🛒 Añadir lo que falta a la lista" }));
+
+    await person.click(shoppingListChip());
+    const [firstItem] = within(panel("Lista de la compra")).getAllByRole<HTMLInputElement>(
+      "checkbox",
+    );
+    if (firstItem === undefined) throw new Error("the shopping list is empty");
+    await person.click(firstItem);
+    expect(firstItem.checked).toBe(true);
+
+    await person.click(favouritesChip());
+    await person.click(
+      within(panel("Favoritas")).getByRole("button", { name: "Quitar Tortilla de patatas" }),
+    );
+    expect(favouritesChip().textContent).toBe("☆ Favoritas (0)");
+    screen.getByText(PERSON_COPY);
+  });
+
+  it("after an earlier IP limit, takes the later reset and its copy from a chat turn", async () => {
+    let proposalPosts = 0;
+    const inAMinute = new Date(T0.getTime() + 60_000);
+    renderWithBudget(
+      0.25,
+      [
+        [
+          output({ cards: [cards.tortilla, cards.revuelto] }),
+          done({ usage: { ...SPENDS_THE_DAY, outputTokens: 30_000 } }),
+        ],
+      ],
+      {
+        // The second proposal meets the IP floor, for a minute.
+        network: (request, forward) => {
+          if (new URL(request.url).pathname !== PROPOSALS_PATH) return forward(request);
+          if (++proposalPosts === 1) return forward(request);
+          const body = { error: "usage_limit", scope: "ip", resetAt: inAMinute.toISOString() };
+          return Promise.resolve(Response.json(body, { status: 429 }));
+        },
+      },
+    );
+    await openTortilla();
+    await person.click(screen.getByRole("button", { name: "☆ Guardar" }));
+    await person.click(proponer());
+    await screen.findByText(IP_COPY);
+    advanceTo(inAMinute);
+    expect(screen.queryByText(IP_COPY)).toBeNull();
+
+    await person.click(favouritesChip());
+    await person.click(
+      within(panel("Favoritas")).getByRole("button", { name: "Abrir Tortilla de patatas" }),
+    );
+    await sendMessage("¿Puedo congelarla?");
+
+    await screen.findByText(PERSON_COPY);
+    expect(screen.queryByText(IP_COPY)).toBeNull();
+    advanceTo(new Date(NEXT_MIDNIGHT.getTime() - 1000));
+    screen.getByText(PERSON_COPY);
+    expect(enviar().disabled).toBe(true);
+    expect(proponer().disabled).toBe(true);
+  });
+});
+
+describe("a Person at the IP floor", () => {
+  it("reads the IP copy, not the person copy", async () => {
+    const base = loadConfig({ NODE_ENV: "test" });
+    renderWithBudget(0.25, [...success.scripts], {
+      deps: { config: { ...base, ipFloor: { ...base.ipFloor, limit: 1 } } },
+    });
+    await openTortilla();
+
+    await person.click(proponer());
+
+    const banner = await screen.findByText(IP_COPY);
+    expect(banner.closest("[role=alert]")?.className).toContain("amber");
+    expect(screen.queryByText(PERSON_COPY)).toBeNull();
+    expect(proponer().disabled).toBe(true);
   });
 });
