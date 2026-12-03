@@ -61,4 +61,26 @@ describe("diffCards", () => {
 
     expect(diffCards(shownTortilla, bought).ingredients).toEqual(new Set([2]));
   });
+
+  it("matches lines that share a name in order: the first old one to the first new one", () => {
+    const [huevos, patatas, aceite, sal] = shownTortilla.ingredients;
+    if (!huevos || !patatas || !aceite || !sal) throw new Error("the Tortilla fixture changed");
+    const twoSal = (first: string, second: string) => ({
+      ...shownTortilla,
+      ingredients: [
+        huevos,
+        { ...sal, quantity: first },
+        patatas,
+        aceite,
+        { ...sal, quantity: second },
+      ],
+    });
+
+    expect(
+      diffCards(twoSal("al gusto", "una pizca"), twoSal("al gusto", "una pizca")).ingredients,
+    ).toEqual(new Set());
+    expect(
+      diffCards(twoSal("al gusto", "una pizca"), twoSal("al gusto", "dos pizcas")).ingredients,
+    ).toEqual(new Set([4]));
+  });
 });

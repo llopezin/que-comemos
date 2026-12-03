@@ -16,18 +16,24 @@ type Line = ShownRecipeCard["ingredients"][number];
 
 /**
  * Old card vs new. A line is matched by its name (case and surrounding spaces
- * ignored) and counts as changed when its quantity or its have flag differs.
+ * ignored), lines that share a name in order, and counts as changed when its
+ * quantity or its have flag differs.
  * A step counts as changed when the old card has no step with the same text.
  */
 export function diffCards(before: ShownRecipeCard, after: ShownRecipeCard): CardDiff {
-  const oldLines = new Map(before.ingredients.map((line) => [key(line.name), line]));
+  /** The old lines by name, in order: each new line takes the first one left. */
+  const oldLines = new Map<string, Line[]>();
+  for (const line of before.ingredients) {
+    const name = key(line.name);
+    oldLines.set(name, [...(oldLines.get(name) ?? []), line]);
+  }
   const oldSteps = new Set(before.steps.map(key));
   return {
     name: before.name !== after.name,
     minutes: before.minutes !== after.minutes,
     servings: before.servings !== after.servings,
     ingredients: indexesWhere(after.ingredients, (line) =>
-      lineChanged(oldLines.get(key(line.name)), line),
+      lineChanged(oldLines.get(key(line.name))?.shift(), line),
     ),
     steps: indexesWhere(after.steps, (step) => !oldSteps.has(key(step))),
   };
