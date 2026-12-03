@@ -461,6 +461,8 @@ function classify(
 function errorKind(status: number | undefined, errorType: string): AiClientErrorKind {
   if (status === 429) return "rate_limited";
   if (status === 529) return "overloaded";
+  // 408 and 409 are transient: retried like a 5xx. Every other 4xx is final.
+  if (status === 408 || status === 409) return "server_error";
   if (status !== undefined && status >= 500) return "server_error";
   if (status !== undefined && status >= 400) return "rejected_request";
   // An error event inside the stream, after the 200.
