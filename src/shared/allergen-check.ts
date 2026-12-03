@@ -5,6 +5,7 @@
 import { ALLERGEN_FREE_TERMS, ALLERGEN_TERMS } from "./allergen-dictionary";
 import {
   ALLERGEN_IDS,
+  entryAllergen,
   type AllergenId,
   type AllergyProfile,
   type ProfileEntryId,
@@ -45,16 +46,17 @@ export function checkAllergens(
   };
 }
 
-function entryAllergen(entry: ProfileEntryId): AllergenId {
-  return entry === "lactose_intolerance" ? "milk" : entry;
-}
-
 /** Whether `allergen` remains on this line after `entry`'s qualifier rule. */
 function lineConflicts(line: ReadLine, entry: ProfileEntryId, allergen: AllergenId): boolean {
-  // "sin lactosa" removes milk from both sources, for lactose intolerance only.
-  if (entry === "lactose_intolerance" && line.sinLactosa) return false;
-  // "sin gluten" removes the dictionary's gluten; the model's declaration still counts.
-  if (entry === "gluten" && line.sinGluten) return line.declared.has("gluten");
+  // "sin lactosa" removes milk from both sources, for lactose intolerance only,
+  // but only for the ingredient it qualifies: any other milk on the line counts.
+  if (entry === "lactose_intolerance" && line.sinLactosa)
+    return line.foundOutside.lactosa.has("milk");
+  // "sin gluten" removes the dictionary's gluten from the ingredient it qualifies;
+  // the model's declaration still counts.
+  if (entry === "gluten" && line.sinGluten) {
+    return line.declared.has("gluten") || line.foundOutside.gluten.has("gluten");
+  }
   return line.declared.has(allergen) || line.found.has(allergen);
 }
 
@@ -64,9 +66,13 @@ function inOrder(ids: ReadonlySet<AllergenId>): AllergenId[] {
 
 // --- Reading one ingredient line -------------------------------------------
 
+type Qualifier = (typeof QUALIFIERS)[number];
+
 interface ReadLine {
   declared: ReadonlySet<AllergenId>;
   found: ReadonlySet<AllergenId>;
+  /** The dictionary's matches outside the ingredient each qualifier qualifies. */
+  foundOutside: Readonly<Record<Qualifier, ReadonlySet<AllergenId>>>;
   recognised: boolean;
   sinGluten: boolean;
   sinLactosa: boolean;
@@ -89,45 +95,61 @@ const TERMS: readonly Term[] = [
 /** The only "sin X" qualifiers honoured; no other is. */
 const QUALIFIERS = ["gluten", "lactosa"] as const;
 
-function readLine(line: IngredientLine): ReadLine {
-  // A qualifier becomes a break, so its words match nothing and no phrase spans it.
-  const tokens: (string | null)[] = words(line.name);
-  const qualified = new Set<string>();
-  for (let i = 0; i + 1 < tokens.length; i++) {
-    const next = tokens[i + 1];
-    if (tokens[i] === "sin" && QUALIFIERS.some((q) => q === next)) {
-      qualified.add(next as string);
-      tokens[i] = null;
-      tokens[i + 1] = null;
-    }
-  }
+/** Words that join two ingredients on one line: a qualifier never reaches back over them. */
+const JOINERS: ReadonlySet<string> = new Set(["y", "e", "o", "u", "con"]);
 
-  const found = new Set<AllergenId>();
+interface Match {
+  allergens: readonly AllergenId[];
+  qualifiedBy: Set<Qualifier>;
+}
+
+function readLine(line: IngredientLine): ReadLine {
+  const tokens = words(line.name);
+  const matches: Match[] = [];
+  /** The last ingredient matched since the last joiner: what a qualifier qualifies. */
+  let current: Match | undefined;
   let recognised = false;
+  const qualifiers = new Set<Qualifier>();
+
   for (let i = 0; i < tokens.length;) {
+    const token = tokens[i] as string;
+    const qualifier = QUALIFIERS.find((q) => q === tokens[i + 1]);
+    if (token === "sin" && qualifier !== undefined) {
+      // A qualifier is a break: its words match nothing and no phrase spans it.
+      qualifiers.add(qualifier);
+      current?.qualifiedBy.add(qualifier);
+      i += 2;
+      continue;
+    }
+    if (JOINERS.has(token)) current = undefined;
     const term = TERMS.find((candidate) => matchesAt(candidate.words, tokens, i));
     if (term === undefined) {
       i += 1;
       continue;
     }
     recognised = true;
-    for (const id of term.allergens) found.add(id);
+    current = { allergens: term.allergens, qualifiedBy: new Set() };
+    matches.push(current);
     i += term.words.length;
   }
 
+  const outside = (qualifier: Qualifier) =>
+    new Set(matches.filter((m) => !m.qualifiedBy.has(qualifier)).flatMap((m) => m.allergens));
+
   return {
     declared: new Set(line.allergens),
-    found,
+    found: new Set(matches.flatMap((m) => m.allergens)),
+    foundOutside: { gluten: outside("gluten"), lactosa: outside("lactosa") },
     recognised,
-    sinGluten: qualified.has("gluten"),
-    sinLactosa: qualified.has("lactosa"),
+    sinGluten: qualifiers.has("gluten"),
+    sinLactosa: qualifiers.has("lactosa"),
   };
 }
 
-function matchesAt(term: readonly string[], tokens: readonly (string | null)[], at: number) {
+function matchesAt(term: readonly string[], tokens: readonly string[], at: number) {
   return term.every((word, offset) => {
     const token = tokens[at + offset];
-    return token !== undefined && token !== null && isForm(token, word);
+    return token !== undefined && isForm(token, word);
   });
 }
 

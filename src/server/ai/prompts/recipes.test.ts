@@ -66,6 +66,23 @@ describe("the recipes prompt", () => {
       );
     });
 
+    it.each([
+      [["lactose_intolerance"], "lactosa"],
+      [["milk", "lactose_intolerance"], "leche"],
+      [["gluten"], "gluten"],
+    ] as const)(
+      "names the avoided entries %j as «%s»: lactose-free dairy stays allowed for lactose intolerance alone",
+      (avoidAllergens, names) => {
+        const message = render({
+          ingredientList: "huevos",
+          allergyProfile: avoidAllergens,
+          avoidAllergens,
+        });
+
+        expect(message).toContain(`Todas las recetas propuestas contenían: ${names}.`);
+      },
+    );
+
     it("appends the regeneration as a <previous_attempt> block naming allergens from their ids", () => {
       const message = render({
         ingredientList: "arroz",

@@ -322,6 +322,29 @@ describe("proposeRecipes, allergen-violating recipes (row 7)", () => {
     expect(aiClient.calls[1]).toMatchObject({ input: { avoidAllergens: ["peanuts", "milk"] } });
   });
 
+  it("asks the regeneration to avoid the clashing profile entries, so lactose intolerance alone stays lactose", async () => {
+    const allMilk = [output({ cards: [cards.revuelto, cards.revuelto] }), done()];
+    const lactoseOnly = setup([allMilk, allMilk]);
+    await proposeRecipes(
+      lactoseOnly.deps,
+      { ingredientList: "huevos", allergyProfile: ["lactose_intolerance"] },
+      new AbortController().signal,
+    );
+    const bothEntries = setup([allMilk, allMilk]);
+    await proposeRecipes(
+      bothEntries.deps,
+      { ingredientList: "huevos", allergyProfile: ["milk", "lactose_intolerance"] },
+      new AbortController().signal,
+    );
+
+    expect(lactoseOnly.aiClient.calls[1]).toMatchObject({
+      input: { avoidAllergens: ["lactose_intolerance"] },
+    });
+    expect(bothEntries.aiClient.calls[1]).toMatchObject({
+      input: { avoidAllergens: ["milk", "lactose_intolerance"] },
+    });
+  });
+
   it("exposes the raw output of every call, from before the Allergen Check", async () => {
     const { proposal } = start(noSafeRecipes);
 

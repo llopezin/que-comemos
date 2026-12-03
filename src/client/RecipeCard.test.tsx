@@ -8,13 +8,13 @@ import { success } from "../../test/support/scenarios";
 const DISCLAIMER = "Información orientativa. Revisa siempre las etiquetas de los productos.";
 
 async function proposeSuccess() {
-  const user = userEvent.setup();
+  const person = userEvent.setup();
   const ai = createFakeAiClient(success.scripts);
   renderApp({ deps: { aiClientFactory: () => ai } });
-  await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), success.ingredients);
-  await user.click(screen.getByRole("button", { name: "Proponer" }));
+  await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), success.ingredients);
+  await person.click(screen.getByRole("button", { name: "Proponer" }));
   const grid = await screen.findByRole("list", { name: "Propuestas" });
-  return { user, grid };
+  return { person, grid };
 }
 
 const texts = (elements: readonly HTMLElement[]) => elements.map((el) => el.textContent);
@@ -38,9 +38,9 @@ describe("the full Recipe Card (row 1)", () => {
   });
 
   it("opens a mini-card as the full card: Have / Missing, steps in order, allergens and disclaimer", async () => {
-    const { user } = await proposeSuccess();
+    const { person } = await proposeSuccess();
 
-    await user.click(screen.getByRole("button", { name: "Tortilla de patatas" }));
+    await person.click(screen.getByRole("button", { name: "Tortilla de patatas" }));
 
     const card = screen.getByRole("tabpanel", { name: "Tortilla de patatas" });
     within(card).getByRole("heading", { name: "Tortilla de patatas" });
@@ -62,8 +62,8 @@ describe("the full Recipe Card (row 1)", () => {
   });
 
   it("switches between the proposals with the tab row", async () => {
-    const { user } = await proposeSuccess();
-    await user.click(screen.getByRole("button", { name: "Arroz con tomate y huevo" }));
+    const { person } = await proposeSuccess();
+    await person.click(screen.getByRole("button", { name: "Arroz con tomate y huevo" }));
 
     const tabs = screen.getByRole("tablist", { name: "Propuestas" });
     expect(texts(within(tabs).getAllByRole("tab"))).toEqual([
@@ -75,7 +75,7 @@ describe("the full Recipe Card (row 1)", () => {
       "true",
     );
 
-    await user.click(within(tabs).getByRole("tab", { name: "Revuelto de champiñones" }));
+    await person.click(within(tabs).getByRole("tab", { name: "Revuelto de champiñones" }));
 
     expect(within(tabs).getByRole("tab", { name: "Revuelto de champiñones" }).ariaSelected).toBe(
       "true",
@@ -88,10 +88,10 @@ describe("the full Recipe Card (row 1)", () => {
   });
 
   it("goes back to the grid of proposals", async () => {
-    const { user } = await proposeSuccess();
-    await user.click(screen.getByRole("button", { name: "Tortilla de patatas" }));
+    const { person } = await proposeSuccess();
+    await person.click(screen.getByRole("button", { name: "Tortilla de patatas" }));
 
-    await user.click(screen.getByRole("button", { name: "Ver todas las propuestas" }));
+    await person.click(screen.getByRole("button", { name: "Ver todas las propuestas" }));
 
     screen.getByRole("list", { name: "Propuestas" });
     expect(screen.queryByRole("tabpanel")).toBeNull();

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import type { Api, ProposalsInput, ProposalsOutcome } from "./api";
+import type { ProposalsRequest } from "../shared/proposals";
+import type { Api, ProposalsOutcome } from "./api";
 
 export type ProposalsState =
   | { status: "idle" }
@@ -10,7 +11,7 @@ export type ProposalsState =
 export interface Proposals {
   state: ProposalsState;
   /** Sends a proposals request, replacing any previous outcome. */
-  propose(input: ProposalsInput): void;
+  propose(input: ProposalsRequest): void;
   /** Detener: aborts the request in flight and returns to idle, with no banner. */
   stop(): void;
 }
@@ -22,7 +23,7 @@ export function useProposals(api: Api): Proposals {
   const requests = useRef(0);
 
   const propose = useCallback(
-    (input: ProposalsInput) => {
+    (input: ProposalsRequest) => {
       current.current?.abort();
       const controller = new AbortController();
       current.current = controller;

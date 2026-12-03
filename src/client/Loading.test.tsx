@@ -28,16 +28,16 @@ async function reachedCall(ai: ReturnType<typeof createFakeAiClient>) {
 
 describe("Detener (row 2)", () => {
   it("aborts the in-flight call all the way to the AI Client and keeps the list", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { ai } = renderWithAi(hangs.scripts);
 
-    await user.click(list());
-    await user.paste(hangs.ingredients);
-    await user.click(proponer());
+    await person.click(list());
+    await person.paste(hangs.ingredients);
+    await person.click(proponer());
     const call = await reachedCall(ai);
     expect(call.signal.aborted).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "Detener" }));
+    await person.click(screen.getByRole("button", { name: "Detener" }));
 
     await waitFor(() => {
       expect(call.signal.aborted).toBe(true);

@@ -4,9 +4,14 @@
 import type { Counter, Meter } from "@opentelemetry/api";
 import type { z } from "zod";
 import { checkAllergens } from "../../shared/allergen-check";
-import { ALLERGEN_IDS, type AllergenId, type AllergyProfile } from "../../shared/allergens";
+import {
+  ALLERGEN_IDS,
+  entryAllergen,
+  type AllergenId,
+  type AllergyProfile,
+} from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
-import type { ProposalsErrorKind } from "../../shared/proposals";
+import type { ProposalsErrorKind, ResultEventData } from "../../shared/proposals";
 import {
   modelOutputSchema,
   type ModelOutput,
@@ -15,6 +20,7 @@ import {
 } from "../../shared/recipes";
 import {
   AiClientError,
+  addUsage,
   ZERO_USAGE,
   type AiClient,
   type AiClientErrorKind,
@@ -36,7 +42,7 @@ export interface ProposeRecipesRequest {
 
 /** What the Person is shown. The route maps each to one terminal SSE event. */
 export type ProposalOutcome =
-  | { type: "result"; cards: ShownRecipeCard[]; discarded: number }
+  | ({ type: "result" } & ResultEventData)
   | { type: "no_safe_recipes" }
   | { type: "error"; kind: ProposalsErrorKind }
   /** The AI Client failed (retries exhausted, timeout…). The route maps the kind to an `error` event. */
@@ -83,7 +89,10 @@ async function propose(
   if (first.set.cards.length > 0) return calls.finish(shown(first.set));
 
   // Every card was discarded: one regeneration that avoids what clashed.
-  const second = await proposeChecked({ ...base, avoidAllergens: first.set.conflicts });
+  const avoidAllergens = request.allergyProfile.filter((entry) =>
+    first.set.conflicts.includes(entryAllergen(entry)),
+  );
+  const second = await proposeChecked({ ...base, avoidAllergens });
   if (!second.ok) return calls.finish({ type: "error", kind: second.kind });
   if (second.set.cards.length > 0) return calls.finish(shown(second.set));
   return calls.finish({ type: "no_safe_recipes" });
@@ -232,14 +241,5 @@ function createCallLog(aiClient: AiClient, signal: AbortSignal) {
     finish(outcome: ProposalOutcome): Proposal {
       return { outcome, rawOutputs, usage };
     },
-  };
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
-    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
   };
 }

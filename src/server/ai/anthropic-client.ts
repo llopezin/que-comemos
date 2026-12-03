@@ -20,6 +20,7 @@ import {
 } from "@opentelemetry/api";
 import {
   AiClientError,
+  addUsage,
   ZERO_USAGE,
   type AiCallOptions,
   type AiClient,
@@ -89,12 +90,14 @@ interface Adapter {
   instruments: GenAiInstruments;
 }
 
-type Repair = "initial" | "correction" | "regeneration";
+/** The attempt kind, derived from the input. A regeneration's correction call keeps its own label. */
+type Repair = "initial" | "correction" | "regeneration" | "regeneration_correction";
 
 function repairOf(input: ProposeRecipesInput): Repair {
-  if (input.correction !== undefined) return "correction";
-  if (input.avoidAllergens !== undefined && input.avoidAllergens.length > 0) return "regeneration";
-  return "initial";
+  const regeneration = input.avoidAllergens !== undefined && input.avoidAllergens.length > 0;
+  if (input.correction !== undefined)
+    return regeneration ? "regeneration_correction" : "correction";
+  return regeneration ? "regeneration" : "initial";
 }
 
 /** What one attempt read from the stream. */
@@ -268,15 +271,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
     }, ms);
     signal.addEventListener("abort", onAbort, { once: true });
   });
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
-    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
-  };
 }
 
 /** The parsed JSON if the text parses, otherwise the raw text; null when empty or refused. */
@@ -461,6 +455,8 @@ function classify(
 function errorKind(status: number | undefined, errorType: string): AiClientErrorKind {
   if (status === 429) return "rate_limited";
   if (status === 529) return "overloaded";
+  // 408 and 409 are transient: retried like a 5xx. Every other 4xx is final.
+  if (status === 408 || status === 409) return "server_error";
   if (status !== undefined && status >= 500) return "server_error";
   if (status !== undefined && status >= 400) return "rejected_request";
   // An error event inside the stream, after the 200.

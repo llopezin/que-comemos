@@ -285,8 +285,8 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       });
     });
 
-    it("marks a correction and a regeneration as repairs", async () => {
-      const { client, spans } = setUp([success, success]);
+    it("marks a correction, a regeneration and a regeneration's correction as repairs", async () => {
+      const { client, spans } = setUp([success, success, success]);
 
       await collect(
         client.proposeRecipes({ ...INPUT, correction: "cards: Required" }, { signal: signal() }),
@@ -294,11 +294,17 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
       await collect(
         client.proposeRecipes({ ...INPUT, avoidAllergens: ["milk"] }, { signal: signal() }),
       );
+      await collect(
+        client.proposeRecipes(
+          { ...INPUT, avoidAllergens: ["milk"], correction: "cards: Required" },
+          { signal: signal() },
+        ),
+      );
 
       const repairs = (await spans())
         .filter((span) => span.name.startsWith("chat "))
         .map((span) => span.attributes["quecomemos.repair"]);
-      expect(repairs).toEqual(["correction", "regeneration"]);
+      expect(repairs).toEqual(["correction", "regeneration", "regeneration_correction"]);
     });
   });
   describe("on output the use case must reject", () => {
@@ -458,6 +464,42 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
 
       expect(requests).toHaveLength(2);
       expect(events?.[0]).toEqual({ type: "output", value: VALID_OUTPUT });
+    });
+
+    it.each([
+      [408, "timeout_error"],
+      [409, "conflict_error"],
+    ])("retries a transient %i like a 5xx", async (status, type) => {
+      const { client, requests } = setUp([() => errorResponse(status, type), ok]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events } = await call;
+
+      expect(requests).toHaveLength(2);
+      expect(events?.[0]).toEqual({ type: "output", value: VALID_OUTPUT });
+    });
+
+    it("ends a 408 that never clears as server_error after every attempt", async () => {
+      const timedOut = () => errorResponse(408, "timeout_error");
+      const { client, requests } = setUp([timedOut, timedOut, timedOut, timedOut, timedOut]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { error } = await call;
+
+      expect(error).toMatchObject({ kind: "server_error", attempts: requests.length });
+      expect(requests.length).toBeGreaterThan(1);
+    });
+
+    it("makes one attempt on a 413, as rejected_request", async () => {
+      const tooLarge = () => errorResponse(413, "request_too_large");
+      const { client, requests } = setUp([tooLarge, ok]);
+
+      const { error } = await start(client.proposeRecipes(INPUT, { signal: signal() }));
+
+      expect(requests).toHaveLength(1);
+      expect(error).toMatchObject({ kind: "rejected_request", attempts: 1 });
     });
 
     it("retries a connection error", async () => {

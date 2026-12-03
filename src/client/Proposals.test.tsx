@@ -24,11 +24,11 @@ const proponer = () => screen.getByRole("button", { name: "Proponer" });
 
 describe("proposing from an Ingredient List (row 1)", () => {
   it("shows a mini-card per proposal: name, time, servings, what's missing and allergens", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderWithAi(success.scripts);
 
-    await user.type(list(), "huevos, patatas, arroz, tomate triturado");
-    await user.click(proponer());
+    await person.type(list(), "huevos, patatas, arroz, tomate triturado");
+    await person.click(proponer());
 
     const proposals = await screen.findByRole("list", { name: "Propuestas" });
     const items = within(proposals).getAllByRole("listitem");
@@ -49,11 +49,11 @@ describe("proposing from an Ingredient List (row 1)", () => {
   });
 
   it("sends the list as typed and keeps it after the proposals arrive", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { ai } = renderWithAi(success.scripts);
 
-    await user.type(list(), "huevos, patatas");
-    await user.click(proponer());
+    await person.type(list(), "huevos, patatas");
+    await person.click(proponer());
     await screen.findByRole("list", { name: "Propuestas" });
 
     expect(ai.calls).toMatchObject([
@@ -65,48 +65,48 @@ describe("proposing from an Ingredient List (row 1)", () => {
 
 describe("the Ingredient List field", () => {
   it("counts code points live as n/1000", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderWithAi();
     screen.getByText("0/1000");
 
-    await user.type(list(), "piñón");
+    await person.type(list(), "piñón");
 
     screen.getByText("5/1000");
   });
 
   it("turns the counter red past the cap", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderWithAi();
 
-    await user.click(list());
-    await user.paste("a".repeat(1000));
+    await person.click(list());
+    await person.paste("a".repeat(1000));
     expect(screen.getByText("1000/1000").className).not.toContain("over-cap");
 
-    await user.paste("a");
+    await person.paste("a");
     expect(screen.getByText("1001/1000").className).toContain("over-cap");
   });
 
   it("asks for an ingredient on an empty or blank list, and sends nothing", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { posts } = renderWithAi();
 
-    await user.click(proponer());
+    await person.click(proponer());
     screen.getByText("Escribe al menos un ingrediente.");
 
-    await user.type(list(), "   ");
-    await user.click(proponer());
+    await person.type(list(), "   ");
+    await person.click(proponer());
     screen.getByText("Escribe al menos un ingrediente.");
 
     expect(posts()).toEqual([]);
   });
 
   it("shows the server's too-long answer in the same place", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { ai, posts } = renderWithAi();
 
-    await user.click(list());
-    await user.paste("a".repeat(1001));
-    await user.click(proponer());
+    await person.click(list());
+    await person.paste("a".repeat(1001));
+    await person.click(proponer());
 
     await screen.findByText(
       "La lista es demasiado larga (1001/1000 caracteres). Recórtala un poco.",
@@ -118,33 +118,33 @@ describe("the Ingredient List field", () => {
   });
 
   it("clears the inline message once the list is edited", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderWithAi();
 
-    await user.click(proponer());
+    await person.click(proponer());
     screen.getByText("Escribe al menos un ingrediente.");
-    await user.type(list(), "huevos");
+    await person.type(list(), "huevos");
     expect(screen.queryByText("Escribe al menos un ingrediente.")).toBeNull();
 
-    await user.clear(list());
-    await user.paste("a".repeat(1001));
-    await user.click(proponer());
+    await person.clear(list());
+    await person.paste("a".repeat(1001));
+    await person.click(proponer());
     await screen.findByText(/^La lista es demasiado larga/);
-    await user.type(list(), "{Backspace}");
+    await person.type(list(), "{Backspace}");
     expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
   });
 });
 
 async function proposeScenario(scenario: ProposalsScenario) {
-  const user = userEvent.setup();
+  const person = userEvent.setup();
   const rendered = renderWithAi(scenario.scripts);
   const profile = screen.getByRole("region", { name: "Alergias e intolerancias" });
   for (const id of scenario.allergies) {
-    await user.click(within(profile).getByRole("checkbox", { name: PROFILE_ENTRY_LABELS[id] }));
+    await person.click(within(profile).getByRole("checkbox", { name: PROFILE_ENTRY_LABELS[id] }));
   }
-  await user.type(list(), scenario.ingredients);
-  await user.click(proponer());
-  return { user, ...rendered };
+  await person.type(list(), scenario.ingredients);
+  await person.click(proponer());
+  return { person, ...rendered };
 }
 
 const shownNames = (proposals: HTMLElement) =>
@@ -175,18 +175,18 @@ describe("allergen-violating recipes (row 7)", () => {
   });
 
   it("shows no notice when nothing was discarded", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderWithAi(success.scripts);
 
-    await user.type(list(), success.ingredients);
-    await user.click(proponer());
+    await person.type(list(), success.ingredients);
+    await person.click(proponer());
     await screen.findByRole("list", { name: "Propuestas" });
 
     expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
   });
 
   it("shows the empty state when nothing safe is left, and its action focuses the list", async () => {
-    const { user } = await proposeScenario(noSafeRecipes);
+    const { person } = await proposeScenario(noSafeRecipes);
 
     await screen.findByText(
       "No hemos encontrado recetas seguras con estos ingredientes para tu perfil.",
@@ -194,7 +194,7 @@ describe("allergen-violating recipes (row 7)", () => {
     expect(screen.queryByRole("list", { name: "Propuestas" })).toBeNull();
     expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Editar la lista" }));
+    await person.click(screen.getByRole("button", { name: "Editar la lista" }));
 
     expect(document.activeElement).toBe(list());
     expect((list() as HTMLTextAreaElement).value).toBe(noSafeRecipes.ingredients);
@@ -214,7 +214,7 @@ describe("our 429, the IP floor", () => {
   });
 
   it("shows the amber banner, keeps the list and disables Proponer until resetAt, sending once", async () => {
-    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const person = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     let proposalFetches = 0;
     renderApp({
       network: (request, forward) => {
@@ -227,14 +227,14 @@ describe("our 429, the IP floor", () => {
       },
     });
 
-    await user.type(list(), "huevos");
-    await user.click(proponer());
+    await person.type(list(), "huevos");
+    await person.click(proponer());
 
     const banner = await screen.findByText(BANNER);
     expect(banner.closest("[role=alert]")?.className).toContain("amber");
     expect((proponer() as HTMLButtonElement).disabled).toBe(true);
     expect((list() as HTMLTextAreaElement).value).toBe("huevos");
-    await user.click(proponer());
+    await person.click(proponer());
     act(() => {
       vi.advanceTimersByTime(30_000);
     });

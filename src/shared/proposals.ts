@@ -1,15 +1,18 @@
 // The proposals HTTP contract (POST /api/proposals), used by the route and the client API.
 import { z } from "zod";
-import { profileEntryIdSchema } from "./allergens";
-import { INGREDIENT_LIST_MAX } from "./ingredient-list";
+import { allergyProfileSchema } from "./allergens";
+import { INGREDIENT_LIST_MAX, ingredientListSchema } from "./ingredient-list";
 import { shownRecipeCardSchema } from "./recipes";
 
 export const PROPOSALS_PATH = "/api/proposals";
 
-/** The request body. Field names match the logger's redaction keys. */
+/**
+ * The request body. Field names match the logger's redaction keys. The
+ * Ingredient List's blank and length checks come after this shape check.
+ */
 export const proposalsRequestSchema = z.object({
-  ingredients: z.string(),
-  allergies: z.array(profileEntryIdSchema),
+  ingredients: ingredientListSchema,
+  allergies: allergyProfileSchema.readonly(),
 });
 
 export type ProposalsRequest = z.infer<typeof proposalsRequestSchema>;
@@ -67,6 +70,8 @@ export const resultEventDataSchema = z.object({
   /** Cards the Allergen Check dropped from the set shown. */
   discarded: z.number().int().nonnegative(),
 });
+
+export type ResultEventData = z.infer<typeof resultEventDataSchema>;
 
 export const errorEventDataSchema = z.object({ kind: z.enum(PROPOSALS_ERROR_KINDS) });
 

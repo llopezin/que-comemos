@@ -192,6 +192,53 @@ describe("checkAllergens: qualifiers (row 7u)", () => {
     expect(result.conflicts).toEqual(["milk"]);
   });
 
+  it("«sin lactosa» qualifies only its own ingredient: the queso in «queso y leche sin lactosa» still conflicts", () => {
+    const tagged = line("queso y leche sin lactosa", ["milk"]);
+    const untagged = line("queso y leche sin lactosa");
+
+    expect(checkAllergens(card(tagged), ["lactose_intolerance"]).conflicts).toEqual(["milk"]);
+    expect(checkAllergens(card(untagged), ["lactose_intolerance"]).conflicts).toEqual(["milk"]);
+  });
+
+  it("«sin lactosa» after a later ingredient doesn't reach back over an earlier one", () => {
+    const result = checkAllergens(card(line("leche y yogur sin lactosa", ["milk"])), [
+      "lactose_intolerance",
+    ]);
+
+    expect(result.conflicts).toEqual(["milk"]);
+  });
+
+  it("«sin lactosa» still qualifies its ingredient across a describing word («leche entera sin lactosa»)", () => {
+    const result = checkAllergens(card(line("leche entera sin lactosa", ["milk"])), [
+      "lactose_intolerance",
+    ]);
+
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it("a «sin lactosa» ingredient beside an allergen-free one → accepted", () => {
+    const result = checkAllergens(card(line("tomate y leche sin lactosa", ["milk"])), [
+      "lactose_intolerance",
+    ]);
+
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it("«sin gluten» qualifies only its own ingredient: the pan in «pan y pasta sin gluten» still conflicts", () => {
+    const result = checkAllergens(card(line("pan y pasta sin gluten")), ["gluten"]);
+
+    expect(result.conflicts).toEqual(["gluten"]);
+  });
+
+  it("each ingredient keeps its own qualifier («pan sin gluten y leche sin lactosa»)", () => {
+    const result = checkAllergens(card(line("pan sin gluten y leche sin lactosa", ["milk"])), [
+      "gluten",
+      "lactose_intolerance",
+    ]);
+
+    expect(result.conflicts).toEqual([]);
+  });
+
   it("«pasta sin gluten» untagged → accepted for the gluten entry", () => {
     const result = checkAllergens(card(line("pasta sin gluten")), ["gluten"]);
 

@@ -18,13 +18,13 @@ const entry = (label: string) =>
 
 describe("the Allergy Profile", () => {
   it("sends the ticked entries with every proposal, in the fixed order", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { ai } = renderWithAi(success.scripts);
 
-    await user.click(entry("Cacahuetes"));
-    await user.click(entry("Gluten"));
-    await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos, patatas");
-    await user.click(screen.getByRole("button", { name: "Proponer" }));
+    await person.click(entry("Cacahuetes"));
+    await person.click(entry("Gluten"));
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos, patatas");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
     await screen.findByRole("list", { name: "Propuestas" });
 
     expect(ai.calls).toMatchObject([
@@ -33,10 +33,10 @@ describe("the Allergy Profile", () => {
   });
 
   it("survives a re-render from localStorage", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const first = renderApp();
-    await user.click(entry("Sésamo"));
-    await user.click(entry("Intolerancia a la lactosa"));
+    await person.click(entry("Sésamo"));
+    await person.click(entry("Intolerancia a la lactosa"));
     first.unmount();
 
     renderApp();
@@ -52,41 +52,41 @@ describe("the Allergy Profile", () => {
     ["not a list", JSON.stringify({ gluten: true })],
   ])("starts empty when the stored profile is %s", async (_, stored) => {
     localStorage.setItem(PROFILE_KEY, stored);
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     const { ai } = renderWithAi(success.scripts);
 
     expect(entry("Gluten").checked).toBe(false);
-    await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
-    await user.click(screen.getByRole("button", { name: "Proponer" }));
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
     await screen.findByRole("list", { name: "Propuestas" });
     expect(ai.calls).toMatchObject([{ input: { allergyProfile: [] } }]);
   });
 
   it("summarises the profile in the header chip", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderApp();
     expect(chip().textContent).toBe("Sin alergias");
 
-    await user.click(entry("Cacahuetes"));
-    await user.click(entry("Gluten"));
+    await person.click(entry("Cacahuetes"));
+    await person.click(entry("Gluten"));
     expect(chip().textContent).toBe("Alergias: Gluten, Cacahuetes");
 
-    await user.click(entry("Gluten"));
-    await user.click(entry("Cacahuetes"));
+    await person.click(entry("Gluten"));
+    await person.click(entry("Cacahuetes"));
     expect(chip().textContent).toBe("Sin alergias");
   });
 
   it("opens and closes the profile drawer from the chip", async () => {
-    const user = userEvent.setup();
+    const person = userEvent.setup();
     renderApp();
     expect(chip().getAttribute("aria-controls")).toBe(profileSection().id);
     expect(chip().getAttribute("aria-expanded")).toBe("false");
 
-    await user.click(chip());
+    await person.click(chip());
     expect(chip().getAttribute("aria-expanded")).toBe("true");
     expect(profileSection().className).toContain("drawer-open");
 
-    await user.click(chip());
+    await person.click(chip());
     expect(chip().getAttribute("aria-expanded")).toBe("false");
     expect(profileSection().className).not.toContain("drawer-open");
   });
@@ -96,62 +96,103 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
   const prompt = () => screen.queryByRole("region", { name: "¿Tienes alguna alergia?" });
 
   it("appears before the first proposal and, once skipped, never again", async () => {
-    const user = userEvent.setup();
-    const first = renderApp();
+    const person = userEvent.setup();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
-    await user.click(within(shown).getByRole("button", { name: "Ahora no" }));
+    await person.click(within(shown).getByRole("button", { name: "Ahora no" }));
     expect(prompt()).toBeNull();
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
   it("answering yes opens the profile and is remembered", async () => {
-    const user = userEvent.setup();
-    const first = renderApp();
+    const person = userEvent.setup();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
-    await user.click(within(shown).getByRole("button", { name: "Sí, marcarlas" }));
+    await person.click(within(shown).getByRole("button", { name: "Sí, marcarlas" }));
     expect(prompt()).toBeNull();
     expect(chip().getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(entry("Gluten"));
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
   it("answering no is remembered", async () => {
-    const user = userEvent.setup();
-    const first = renderApp();
+    const person = userEvent.setup();
+    const first = renderApp({ firstUse: true });
     const shown = prompt();
     if (shown === null) throw new Error("no first-use prompt");
 
-    await user.click(within(shown).getByRole("button", { name: "No tengo" }));
+    await person.click(within(shown).getByRole("button", { name: "No tengo" }));
     expect(prompt()).toBeNull();
     first.unmount();
 
-    renderApp();
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
   });
 
-  it("doesn't hold up Proponer, and goes away once a proposal is sent", async () => {
-    const user = userEvent.setup();
-    const { ai, unmount } = renderWithAi(success.scripts);
-    expect(prompt()).not.toBeNull();
+  it("holds the first proposal until the Person skips it, then sends it", async () => {
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(success.scripts);
+    const { unmount } = renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
 
-    await user.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
-    await user.click(screen.getByRole("button", { name: "Proponer" }));
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
+
+    expect(ai.calls).toHaveLength(0);
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    expect(within(shown).getByRole("status").textContent).toMatch(/antes de proponer/i);
+
+    await person.click(within(shown).getByRole("button", { name: "Ahora no" }));
     await screen.findByRole("list", { name: "Propuestas" });
-
     expect(ai.calls).toHaveLength(1);
     expect(prompt()).toBeNull();
     unmount();
-    renderApp();
+
+    renderApp({ firstUse: true });
     expect(prompt()).toBeNull();
+  });
+
+  it("holds the first proposal while the Person ticks their profile, and sends it with the profile on «Listo, proponer»", async () => {
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(success.scripts);
+    renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
+
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    await person.click(within(shown).getByRole("button", { name: "Sí, marcarlas" }));
+    await person.click(entry("Gluten"));
+
+    expect(ai.calls).toHaveLength(0);
+    await person.click(within(profileSection()).getByRole("button", { name: "Listo, proponer" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(ai.calls).toMatchObject([{ input: { allergyProfile: ["gluten"] } }]);
+  });
+
+  it("never holds Proponer once answered", async () => {
+    const person = userEvent.setup();
+    const ai = createFakeAiClient(success.scripts);
+    renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
+    const shown = prompt();
+    if (shown === null) throw new Error("no first-use prompt");
+    await person.click(within(shown).getByRole("button", { name: "No tengo" }));
+
+    await person.type(screen.getByRole("textbox", { name: "Lo que tienes" }), "huevos");
+    await person.click(screen.getByRole("button", { name: "Proponer" }));
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(ai.calls).toHaveLength(1);
   });
 });

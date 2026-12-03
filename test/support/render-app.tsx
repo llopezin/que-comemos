@@ -12,6 +12,7 @@ import { StrictMode } from "react";
 import { afterEach } from "vitest";
 import { createApi } from "../../src/client/api";
 import { App } from "../../src/client/App";
+import { PROMPT_DONE_KEY } from "../../src/client/allergy-profile-storage";
 import { createApp } from "../../src/server/app";
 import { loadConfig } from "../../src/server/config";
 import type { AppDeps } from "../../src/server/deps";
@@ -44,6 +45,12 @@ export interface RenderAppOptions {
    * simulate a network error, or answer without calling `forward`.
    */
   network?: (request: Request, forward: Forward) => Promise<Response>;
+  /**
+   * Leave the browser's storage as it is, so a Person who never answered
+   * «¿Tienes alguna alergia?» meets it. Otherwise it counts as answered, and
+   * Proponer sends at once.
+   */
+  firstUse?: boolean;
 }
 
 export interface RenderedApp extends RenderResult {
@@ -85,6 +92,8 @@ export function renderApp(options: RenderAppOptions = {}): RenderedApp {
     const request = new Request(new URL(url, ORIGIN), init);
     return options.network ? options.network(request, forward) : forward(request);
   };
+
+  if (options.firstUse !== true) localStorage.setItem(PROMPT_DONE_KEY, "true");
 
   const result = render(
     <StrictMode>
