@@ -12,6 +12,7 @@ import {
   type ShownRecipeCard,
 } from "../../shared/recipes";
 import {
+  AiClientError,
   ZERO_USAGE,
   type AiClient,
   type ProposeRecipesInput,
@@ -34,7 +35,9 @@ export interface ProposeRecipesRequest {
 export type ProposalOutcome =
   | { type: "result"; cards: ShownRecipeCard[]; discarded: number }
   | { type: "no_safe_recipes" }
-  | { type: "error"; kind: ProposalsErrorKind };
+  | { type: "error"; kind: ProposalsErrorKind }
+  /** The caller's signal aborted the call: the client is gone, so nothing is shown. */
+  | { type: "aborted" };
 
 export interface Proposal {
   outcome: ProposalOutcome;
@@ -51,6 +54,21 @@ export async function proposeRecipes(
 ): Promise<Proposal> {
   const calls = createCallLog(deps.aiClient, signal);
   const counters = createCounters(deps.meter);
+  try {
+    return await propose(calls, counters, request);
+  } catch (error) {
+    if (error instanceof AiClientError && error.kind === "aborted") {
+      return calls.finish({ type: "aborted" });
+    }
+    throw error;
+  }
+}
+
+async function propose(
+  calls: CallLog,
+  counters: Counters,
+  request: ProposeRecipesRequest,
+): Promise<Proposal> {
   const base: ProposeRecipesInput = {
     ingredientList: request.ingredientList,
     allergyProfile: request.allergyProfile,
@@ -110,6 +128,8 @@ function checkSet(cards: readonly ModelRecipeCard[], profile: AllergyProfile): C
   };
 }
 
+type Counters = ReturnType<typeof createCounters>;
+
 /** No attributes on either: nothing derived from the Allergy Profile or the list (ADR 0003). */
 function createCounters(meter: Meter) {
   return {
@@ -127,6 +147,8 @@ interface CallResult {
   stopReason: StopReason;
 }
 
+type CallLog = ReturnType<typeof createCallLog>;
+
 /** Makes AI calls with the caller's signal, keeping every raw output and the summed usage. */
 function createCallLog(aiClient: AiClient, signal: AbortSignal) {
   const rawOutputs: unknown[] = [];
@@ -136,12 +158,18 @@ function createCallLog(aiClient: AiClient, signal: AbortSignal) {
     async call(input: ProposeRecipesInput): Promise<CallResult> {
       let output: unknown = null;
       let stopReason: StopReason = "end_turn";
-      for await (const event of aiClient.proposeRecipes(input, { signal })) {
-        if (event.type === "output") output = event.value;
-        if (event.type === "done") {
-          stopReason = event.stopReason;
-          usage = addUsage(usage, event.usage);
+      try {
+        for await (const event of aiClient.proposeRecipes(input, { signal })) {
+          if (event.type === "output") output = event.value;
+          if (event.type === "done") {
+            stopReason = event.stopReason;
+            usage = addUsage(usage, event.usage);
+          }
         }
+      } catch (error) {
+        // A failed call still reports the usage it consumed, aborts included.
+        if (error instanceof AiClientError) usage = addUsage(usage, error.usage);
+        throw error;
       }
       rawOutputs.push(output);
       return { output, stopReason };

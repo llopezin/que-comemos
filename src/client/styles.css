@@ -166,6 +166,50 @@ h2 {
   color: #6b5d4f;
 }
 
+/* Loading: skeleton mini-cards, the elapsed counter, Detener, the slow message. */
+.loading {
+  display: grid;
+  gap: 10px;
+}
+
+.loading-status {
+  margin: 0;
+  font-size: 14px;
+}
+
+.loading-status .elapsed {
+  color: #6b5d4f;
+  font-variant-numeric: tabular-nums;
+}
+
+.loading-slow {
+  margin: 0;
+  font-size: 13px;
+  color: #6b5d4f;
+}
+
+.loading > button {
+  justify-self: start;
+}
+
+.mini-card-skeleton {
+  min-height: 120px;
+  background: #f3ece2;
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-card-skeleton {
+    animation: none;
+  }
+}
+
 .mini-card-open {
   padding: 0;
   border: 0;

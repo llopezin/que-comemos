@@ -137,6 +137,9 @@ export function App({ api }: AppProps) {
         )}
         <ProposalsView
           state={proposals.state}
+          onStop={() => {
+            proposals.stop();
+          }}
           onEditList={() => {
             listField.current?.focus();
           }}
