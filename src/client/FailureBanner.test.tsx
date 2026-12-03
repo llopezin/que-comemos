@@ -127,7 +127,7 @@ describe("the generic red banner", () => {
       deps: {
         aiClientFactory: () => {
           builds += 1;
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       },
     });

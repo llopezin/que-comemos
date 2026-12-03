@@ -240,7 +240,7 @@ describe("the server has no API key: a 503 (chat side)", () => {
           // The first build serves the proposals; every chat turn finds no key.
           if (ai.calls.length === 0) return ai;
           chatBuilds += 1;
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       },
     });

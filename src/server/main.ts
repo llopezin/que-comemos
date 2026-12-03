@@ -31,17 +31,21 @@ const app = createApp({
   clientIp: (c) => getConnInfo(c).remote.address ?? "unknown",
   logger,
   fetch: globalThis.fetch,
-  // The only place the real AI Client is constructed. Tests never reach it.
-  aiClientFactory: createAiClientFactory(config, (apiKey) =>
-    createAnthropicAiClient(apiKey, {
-      config,
-      clock,
-      random,
-      tracerProvider,
-      meterProvider,
-      logger,
-    }),
-  ),
+  // The only place the real AI Clients are constructed. Tests never reach it.
+  aiClientFactory: createAiClientFactory(config, {
+    anthropic: (apiKey) =>
+      createAnthropicAiClient(apiKey, {
+        config,
+        clock,
+        random,
+        tracerProvider,
+        meterProvider,
+        logger,
+      }),
+    groq: () => {
+      throw new Error("Groq adapter not built yet");
+    },
+  }),
 });
 
 const server = new Hono();
