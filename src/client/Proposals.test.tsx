@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
 import { success } from "../../test/support/scenarios";
@@ -125,5 +125,55 @@ describe("the Ingredient List field", () => {
     await screen.findByText(/^La lista es demasiado larga/);
     await user.type(list(), "{Backspace}");
     expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
+  });
+});
+
+describe("our 429, the IP floor", () => {
+  const T0 = new Date("2026-01-01T10:00:00Z").getTime();
+  const BANNER = "Demasiadas peticiones seguidas; espera unos minutos.";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the amber banner, keeps the list and disables Proponer until resetAt, sending once", async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    let proposalFetches = 0;
+    renderApp({
+      network: (request, forward) => {
+        if (request.method !== "POST") return forward(request);
+        proposalFetches++;
+        const resetAt = new Date(T0 + 60_000).toISOString();
+        return Promise.resolve(
+          Response.json({ error: "usage_limit", scope: "ip", resetAt }, { status: 429 }),
+        );
+      },
+    });
+
+    await user.type(list(), "huevos");
+    await user.click(proponer());
+
+    const banner = await screen.findByText(BANNER);
+    expect(banner.closest("[role=alert]")?.className).toContain("amber");
+    expect((proponer() as HTMLButtonElement).disabled).toBe(true);
+    expect((list() as HTMLTextAreaElement).value).toBe("huevos");
+    await user.click(proponer());
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect((proponer() as HTMLButtonElement).disabled).toBe(true);
+    expect(proposalFetches).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+
+    expect((proponer() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(BANNER)).toBeNull();
+    expect(proposalFetches).toBe(1);
   });
 });

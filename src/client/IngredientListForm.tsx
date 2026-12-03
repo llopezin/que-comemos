@@ -7,6 +7,8 @@ export interface IngredientListFormProps {
   onSubmit: () => void;
   /** The inline message under the field: the empty-list or too-long text. */
   message: string | undefined;
+  /** Proponer can't be pressed, e.g. while our usage limit lasts. */
+  submitDisabled?: boolean;
 }
 
 /** «Lo que tienes»: the Ingredient List, its live counter and Proponer. */
@@ -15,6 +17,7 @@ export function IngredientListForm({
   onChange,
   onSubmit,
   message,
+  submitDisabled = false,
 }: IngredientListFormProps) {
   const fieldId = useId();
   const messageId = useId();
@@ -23,7 +26,7 @@ export function IngredientListForm({
 
   function submit(event: SyntheticEvent) {
     event.preventDefault();
-    onSubmit();
+    if (!submitDisabled) onSubmit();
   }
 
   return (
@@ -50,7 +53,9 @@ export function IngredientListForm({
           {message}
         </p>
       )}
-      <button type="submit">Proponer</button>
+      <button type="submit" disabled={submitDisabled}>
+        Proponer
+      </button>
     </form>
   );
 }
