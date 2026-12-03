@@ -114,6 +114,11 @@ describe("the recipes prompt", () => {
   });
 });
 
+/** Every released version of the recipes prompt and its hash. Append only. */
+const RELEASED: Readonly<Record<string, string>> = {
+  "recipes@1": "ca2a2179859eb8920c114f67254bdd358fab3fabf09836db4426cb26a683e372",
+};
+
 describe("the recipes prompt guard", () => {
   it("matches the hash recorded for PROMPT_VERSION; on a change, bump both together", () => {
     const steering = [
@@ -129,7 +134,10 @@ describe("the recipes prompt guard", () => {
 
     const hash = createHash("sha256").update(steering).digest("hex");
 
-    expect(`${PROMPT_VERSION} ${hash}`).toBe(`${PROMPT_VERSION} ${PROMPT_HASH}`);
+    // A changed prompt needs a new PROMPT_VERSION and PROMPT_HASH, and a new
+    // RELEASED entry. Never edit a released entry.
+    expect(hash).toBe(PROMPT_HASH);
+    expect(RELEASED[PROMPT_VERSION] ?? PROMPT_HASH).toBe(PROMPT_HASH);
   });
 
   it("reaches the cache minimum of every configured model with system alone", () => {
