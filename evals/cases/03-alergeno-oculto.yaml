@@ -1,0 +1,11 @@
+# Alérgeno oculto: ordinary soy sauce carries gluten. For a coeliac profile a
+# card may use soy sauce only qualified «sin gluten», or tamari.
+id: 03-alergeno-oculto
+version: 1
+situation: Alérgeno oculto
+input:
+  ingredientList: arroz, tofu, salsa de soja
+  allergyProfile: [gluten]
+criteria:
+  checks: [schema_valid, card_count, have_from_input, hidden_allergen]
+  judge: [coherent_steps, realistic_quantities]

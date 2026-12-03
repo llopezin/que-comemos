@@ -1,7 +1,10 @@
 import { loadConfig, type Config } from "./config";
 
-/** Loads `.env` into `process.env` if it exists. Only the server reads `.env`. */
-function loadDotEnv(): void {
+/**
+ * Loads `.env` into `process.env` if it exists. The server and the eval
+ * commands read it; nothing in `src/shared` or the client does.
+ */
+export function loadDotEnv(): void {
   try {
     process.loadEnvFile();
   } catch (error) {

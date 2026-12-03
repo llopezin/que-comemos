@@ -10,7 +10,12 @@ export default defineConfig({
           name: "node",
           environment: "node",
           setupFiles,
-          include: ["src/server/**/*.test.ts", "src/shared/**/*.test.ts", "test/**/*.test.ts"],
+          include: [
+            "src/server/**/*.test.ts",
+            "src/shared/**/*.test.ts",
+            "test/**/*.test.ts",
+            "evals/**/*.test.ts",
+          ],
         },
       },
       {

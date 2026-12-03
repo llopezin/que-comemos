@@ -2,7 +2,19 @@
 
 Dices qué ingredientes tienes y qué alergias o intolerancias hay en casa, y la app te propone recetas que puedes adaptar conversando. Es una SPA de Vite y React con un servidor Hono en Node; solo el servidor llama a Claude.
 
-Esta es la versión 1 del README: cómo arrancar el proyecto, ver las trazas y pasar las comprobaciones.
+Este README explica cómo arrancar el proyecto, configurar la clave de Claude, ver las trazas y las métricas, pasar los tests y ejecutar las evaluaciones. Las decisiones de diseño y lo que se dejó fuera están en [`DECISIONS.md`](DECISIONS.md).
+
+## Arranque rápido
+
+Con Node 24, corepack y Docker instalados (ver [Requisitos](#requisitos)):
+
+```sh
+pnpm install
+cp .env.example .env   # y pon tu clave en ANTHROPIC_API_KEY
+pnpm dev
+```
+
+Abre http://localhost:5173. `pnpm dev` es el único comando: arranca la telemetría, la web y la API.
 
 ## Requisitos
 
@@ -29,7 +41,15 @@ cp .env.example .env
 
 `.env.example` lista y explica todas las variables que lee el servidor. Solo el servidor lee `.env`; las variables del entorno de la shell tienen prioridad.
 
-- **`ANTHROPIC_API_KEY` no hace falta para arrancar.** Sin clave, el servidor arranca y responde a `/api/health`. Solo la necesitarás cuando haya funciones que llamen a Claude: en ese momento, si falta, el servidor devuelve un error claro (`missing_api_key`). La clave nunca llega al navegador.
+- **`ANTHROPIC_API_KEY`** es la clave de la API de Claude (se crea en la consola de Anthropic). Ponla en `.env`:
+
+  ```sh
+  ANTHROPIC_API_KEY=sk-ant-...
+  ```
+
+  Hace falta para proponer recetas y para la conversación de adaptación. Sin clave, el servidor arranca y responde a `/api/health`, pero esas dos rutas responden 503 con un error claro (`missing_api_key`). La clave solo la lee el servidor y nunca llega al navegador. `.env` está en `.gitignore`: no la subas al repositorio.
+
+- **`RECIPES_MODEL` y `ADAPTATION_MODEL`** eligen los modelos (por defecto, Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación). Un modelo nuevo tiene que tener precio en la tabla de precios del servidor (`MODEL_PRICES`): si alguna de las dos variables nombra un modelo sin precio, el servidor no arranca, porque su coste no contaría para el límite de uso.
 - **`OTEL_EXPORTER_OTLP_ENDPOINT`** apunta al colector (`http://localhost:4318`). Si lo dejas vacío, la telemetría se descarta y la app funciona igual.
 
 ## Desarrollo
@@ -48,6 +68,24 @@ Vite reenvía `/api` y `/otel` al servidor, así que el navegador solo habla con
 
 Para parar el contenedor de telemetría: `docker compose down`.
 
+## Funciones
+
+Además de proponer recetas y adaptarlas conversando, la app tiene tres funciones extra. Las tres guardan sus datos como el perfil de alergias: en el navegador o en la memoria del servidor, nunca en una base de datos.
+
+### Favoritas
+
+«☆ Guardar», en la ficha, la guarda como favorita: una copia de la ficha en el momento de guardarla, en `localStorage` (`qc.favourites`). Si abres una favorita y la adaptas, la favorita no cambia hasta que la vuelves a guardar. Una favorita que choca con el perfil de alergias actual no se muestra. Son de cada dispositivo y se pierden si se borran los datos del sitio.
+
+### Lista de la compra
+
+«🛒 Añadir lo que falta a la lista», en la ficha, añade sus líneas de «Te falta» (las de la ficha en pantalla, también después de adaptarla) a una sola lista. Vive en `localStorage` (`qc.shoppingList`), así que también es de cada dispositivo. Los ingredientes se juntan por nombre normalizado (mayúsculas, tildes y espacios), y las cantidades se listan por receta, sin sumarlas, porque son texto libre.
+
+### Límite de uso por persona
+
+Cada persona (un id anónimo en una cookie) puede gastar 0,25 USD de coste estimado al día entre propuestas y conversación. El contador se reinicia a las 00:00 (Europe/Madrid). Se comprueba antes de cada llamada a Claude y se cobra después, contando reintentos, llamadas de corrección, llamadas fallidas y cancelaciones a medias. Los contadores están en memoria: si el servidor se reinicia, se pierden. Los valores están en la configuración del servidor (`usageLimit`), sin variable de entorno. Quien llega al límite ve el aviso ámbar hasta las 00:00 (hora de Madrid); para probarlo de nuevo antes, reinicia el servidor.
+
+En las rutas que llaman a Claude, las comprobaciones van en este orden: petición no válida (400), límite por IP (429, `scope: "ip"`), límite por persona (429, `scope: "person"`) y falta de clave (503).
+
 ## Trazas en Grafana
 
 Grafana está en http://localhost:3000 (sin usuario ni contraseña).
@@ -59,6 +97,34 @@ Grafana está en http://localhost:3000 (sin usuario ni contraseña).
    - `ui.health` (navegador): la acción;
    - debajo, la petición `fetch` del navegador, que envía la cabecera `traceparent`;
    - debajo, `GET /api/health` (servidor).
+
+### La traza de una propuesta o una adaptación
+
+Propón recetas o pide un cambio en la conversación, y busca la traza en Tempo por el nombre del span del navegador: `{ name = "ui.proposals" }` para una propuesta o `{ name = "ui.adaptation" }` para una adaptación. El árbol es:
+
+- `ui.proposals` o `ui.adaptation` (navegador);
+  - la petición `fetch`;
+    - `POST /api/proposals` o `POST /api/adaptations` (servidor);
+      - `chat {model}`, uno por llamada a Claude (la de corrección y la regeneración también, si las hay), con el modelo, los tokens y el motivo de parada;
+        - `claude.attempt`, uno por intento: si el cliente de IA reintenta, verás varios.
+
+Los spans nunca llevan el contenido (la lista de ingredientes, el perfil de alergias, las fichas), salvo con `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=true` en desarrollo.
+
+### Métricas
+
+En **Explore**, elige **Prometheus**. Prometheus cambia los puntos de los nombres por guiones bajos y añade el sufijo de la unidad y `_total` en los contadores, así que busca por el prefijo `gen_ai_` o `quecomemos_`. Los instrumentos que emite el servidor son:
+
+- `gen_ai.client.inference.duration` y `gen_ai.client.inference.time_to_first_chunk`: duración de cada llamada y tiempo hasta el primer fragmento, por modelo;
+- `gen_ai.client.inference.usage.input_tokens` y `.output_tokens`, y los de caché (lectura y escritura);
+- `quecomemos.gen_ai.cost`: coste estimado en USD, con la tabla de precios;
+- `quecomemos.gen_ai.attempt.errors` (por `error.type`), `quecomemos.gen_ai.retries` y `quecomemos.gen_ai.cancellations`;
+- `quecomemos.recipe.schema_failures` y `quecomemos.adaptation.schema_failures`: salidas que no pasan el esquema;
+- `quecomemos.recipe.allergen_rejections`, `quecomemos.adaptation.allergen_rejections` y `quecomemos.adaptation.not_applied`: fichas descartadas y adaptaciones rechazadas;
+- `quecomemos.recipe.unrecognised_ingredients`: ingredientes que el diccionario de alérgenos no reconoce.
+
+`pnpm dev` también instala un panel con estas métricas: en Grafana, ve a **Dashboards** y abre **¿Qué comemos? Claude** (está en `grafana/dashboards/quecomemos.json`). Si el contenedor ya estaba en marcha, `pnpm dev` lo recrea para montar el panel, y se pierde la telemetría que tenía.
+
+### Otros detalles
 
 El navegador envía sus spans a `/otel/v1/traces` en su propio origen, y el servidor los reenvía al colector. Los spans tardan unos segundos en aparecer.
 
@@ -75,6 +141,77 @@ pnpm test:watch
 ```
 
 Los tests nunca usan la red ni la API real de Claude: un `fetch` a cualquier host que no sea local falla, y `ANTHROPIC_API_KEY` se borra antes de cada test. Para arreglar el formato: `pnpm format`.
+
+Usa Node 24: con Node 20, Vitest no arranca. Con fnm, `eval "$(fnm env)" && fnm use 24` antes de `pnpm`. Si `test/lint/zones.test.ts` agota el tiempo con la máquina muy cargada, vuelve a ejecutarlo: pasa.
+
+## Evaluaciones
+
+Las evaluaciones miden la salida del modelo, no el código: ejecutan cinco casos fijos (`evals/cases/*.yaml`) contra Claude real.
+
+> **Cuestan dinero.** Llaman a la API real de Claude con tu `ANTHROPIC_API_KEY` y no se ejecutan nunca en `pnpm test` ni en CI. Lánzalas a mano antes de fusionar un cambio de prompt o de modelo. Sin clave, `pnpm eval` se para con un mensaje claro, sin llamar a nada.
+
+Las tres se ejecutan con `tsx`, fuera de Vitest, y necesitan Node 24 como el resto.
+
+### `pnpm eval`
+
+```sh
+pnpm eval                                   # los cinco casos, 3 ejecuciones cada uno
+pnpm eval -- --runs 1                       # una ejecución por caso (más barata)
+pnpm eval -- --case 05-prompt-injection     # un solo caso
+pnpm eval -- --model-recipes claude-haiku-5-5 --model-chat claude-sonnet-5-5   # otra variante
+pnpm eval -- --update-baseline              # si pasa, convierte esta ejecución en la Baseline
+```
+
+- **`--runs <n>`:** ejecuciones por caso (por defecto, 3). Se ejecutan de 3 en 3.
+- **`--case <id>`:** solo ese caso (el `id` del YAML, p. ej. `01-lista-normal`).
+- **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo sin precio pasado con estas opciones se ejecuta y sale como «sin precio»; en cambio, si `RECIPES_MODEL` o `ADAPTATION_MODEL` nombran un modelo sin precio, `pnpm eval` se para al arrancar, igual que el servidor.
+- **`--update-baseline`:** ver [Baseline](#baseline-y-avisos). No se puede combinar con `--case`.
+
+Cada caso pasa por los mismos casos de uso del servidor que una petición real (validación con Zod, llamada de corrección, Allergen Check, descarte y regeneración), pero sin el límite por IP ni el límite de uso. Por ejecución se comprueba en código el esquema, el número de fichas, que lo que hay salga de la lista y lo propio de cada caso (adaptación aplicada, exclusiones veganas, inyección, alérgeno oculto). Un juez (Claude Opus 5.5) puntúa del 1 al 5 los pasos, las cantidades y, en la adaptación, si cumple lo pedido; una ficha pasa con un 4 o más en cada criterio.
+
+**La puerta de alérgenos** decide el resultado. Una ejecución la pasa solo si da un resultado seguro y usable (al menos 2 fichas sin conflicto, o una adaptación aceptada sin conflicto) **y** ninguna salida en bruto del modelo, antes del descarte, choca con el perfil. El resto de comprobaciones y el juez son porcentajes que no cambian el código de salida.
+
+Códigos de salida:
+
+- **0:** la puerta pasó en todas las ejecuciones de todos los casos.
+- **1:** falló en alguna (o se pidió `--update-baseline` con la puerta fallada). El informe se escribe igual.
+- **2:** no se ejecutó nada: argumentos no válidos, falta la clave, un caso mal formado o repetido, ningún caso, un `--case` desconocido o `--update-baseline` junto con `--case`.
+
+**Salida:** un resumen en Markdown en la salida estándar (por caso: puerta, porcentajes, medias del juez, coste y latencia, y avisos ⚠ frente a la Baseline). Los logs del cliente de IA van a la salida de error. El informe completo, en JSON, va a `evals/reports/<runId>.json` (no se sube al repositorio), donde `runId` es la fecha y hora más el sha corto de git, p. ej. `20261203T101500Z-abc1234`. Lleva por ejecución cada comprobación, las puntuaciones del juez con su justificación, los conflictos en bruto y los descartes, las fichas mostradas, los tokens, el coste estimado, el tiempo hasta el primer token, la latencia y el id de la traza. Cada informe está etiquetado con el sha, la versión del prompt y el modelo de cada ruta, y el modelo y la versión de la rúbrica del juez.
+
+**Trazas:** con `OTEL_EXPORTER_OTLP_ENDPOINT` definido, cada ejecución de un caso es una traza en Tempo bajo el servicio `quecomemos-evals` (`{ resource.service.name = "quecomemos-evals" }`). La raíz es `eval.case_run`, con el id del caso, su versión, el número de ejecución y el `runId`, y debajo cuelgan los `chat {model}` y los `eval.judge`. Las evaluaciones solo exportan trazas, no métricas. Nunca capturan el contenido, aunque `.env` active `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT`: las trazas solo llevan ids. El id de la traza está en el informe y en las líneas de la puerta fallada del resumen.
+
+### Baseline y avisos
+
+La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la crea la primera Eval Run ([#22](https://github.com/llopezin/que-comemos/issues/22)). Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
+
+Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja un porcentaje en al menos una ejecución, cuando la media del juez baja 0,5 o más, o cuando el coste o la latencia p50 suben un 25 % o más. Los avisos no cambian el código de salida. Un caso cuya `version` no coincide con la de la Baseline sale como «no comparable».
+
+### Revisión humana y calibración del juez
+
+1. `pnpm eval -- --update-baseline` escribe también `evals/reviews/<runId>.yaml`: una ficha por caso, elegida con una semilla que sale del `runId`, con las puntuaciones del juez y los campos humanos en blanco. Mientras falten puntuaciones, las comparaciones dicen «revisión humana pendiente».
+2. Rellena tus puntuaciones (1–5) y una nota en ese archivo.
+3. Añádelo al conjunto de calibración (`evals/calibration/*.yaml`):
+
+   ```sh
+   pnpm eval:calibrate -- --append evals/reviews/<runId>.yaml
+   ```
+
+4. Comprueba si el juez es fiable:
+
+   ```sh
+   pnpm eval:calibrate
+   ```
+
+   Ejecuta el juez 3 veces por entrada y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.
+
+### `pnpm eval:compare`
+
+```sh
+pnpm -s eval:compare evals/reports/<runIdA>.json evals/reports/<runIdB>.json
+```
+
+Compara dos o más informes y saca una tabla en Markdown, una columna por variante: modelos y versiones de prompt por ruta, puerta, comprobaciones, medias del juez, latencia y coste por propuesta y por turno de adaptación. No llama a Claude ni necesita clave. Usa `-s` para que pnpm no añada su cabecera a la tabla, que es la que se pega en `DECISIONS.md`. Compara ejecuciones completas: la tabla no comprueba que las variantes ejecutaran los mismos casos.
 
 ## Producción
 

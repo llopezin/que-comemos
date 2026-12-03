@@ -1,0 +1,10 @@
+# Grafana dashboard provider for otel-lgtm, mounted by docker-compose.yml next to
+# the image's own provider file, so the image's dashboards stay.
+apiVersion: 1
+
+providers:
+  - name: "¿Qué comemos?"
+    type: file
+    options:
+      path: /otel-lgtm/grafana/conf/provisioning/dashboards/quecomemos
+      foldersFromFilesStructure: false
