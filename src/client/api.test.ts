@@ -34,7 +34,9 @@ describe("checkHealth", () => {
 
   describe("tracing", () => {
     const exporter = new InMemorySpanExporter();
-    const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    const provider = new TracerProvider({
+      spanProcessors: [new SimpleSpanProcessor({ exporter })],
+    });
     const tracer = provider.getTracer("test");
 
     beforeAll(() => {
