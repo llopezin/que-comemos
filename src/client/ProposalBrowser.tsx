@@ -56,7 +56,6 @@ export function ProposalBrowser({ cards }: { cards: readonly ShownRecipeCard[] }
               id={tabId(index)}
               aria-selected={index === open}
               aria-controls={`${idPrefix}-panel`}
-              tabIndex={index === open ? 0 : -1}
               onClick={() => {
                 setOpen(index);
               }}
