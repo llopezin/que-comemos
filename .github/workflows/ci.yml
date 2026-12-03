@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Proves the tests never touch the network: a fresh network namespace has
+      # only loopback, which must be brought up (one test listens on 127.0.0.1).
+      # USER, PATH and HOME are passed as positional arguments so the runner's
+      # shell expands them; inside sudo they would be root's.
+      - name: pnpm test (no network)
+        run: sudo unshare -n -- sh -c 'ip link set lo up && exec sudo -u "$1" env "PATH=$2" "HOME=$3" pnpm test' sh "$USER" "$PATH" "$HOME"
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # Starts the bundled server with no API key and no collector, then checks
+      # it serves the client and answers health.
+      - name: Smoke test the bundled server
+        env:
+          PORT: "8787"
+          ANTHROPIC_API_KEY: ""
+          OTEL_EXPORTER_OTLP_ENDPOINT: ""
+        run: |
+          setsid pnpm start > "$RUNNER_TEMP/server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill -- -"$server_pid" 2>/dev/null || true; echo "--- server log"; cat "$RUNNER_TEMP/server.log"' EXIT
+
+          for _ in $(seq 1 30); do
+            curl -sf "http://127.0.0.1:$PORT/api/health" > /dev/null && break
+            if ! kill -0 "$server_pid" 2>/dev/null; then echo "server exited early"; exit 1; fi
+            sleep 1
+          done
+
+          health=$(curl -sf "http://127.0.0.1:$PORT/api/health")
+          echo "/api/health -> $health"
+          test "$health" = '{"status":"ok"}'
+
+          curl -sf "http://127.0.0.1:$PORT/" -o "$RUNNER_TEMP/index.html"
+          grep -q '<div id="root">' "$RUNNER_TEMP/index.html"
+          echo "/ -> served index.html"
