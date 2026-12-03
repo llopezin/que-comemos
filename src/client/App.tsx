@@ -22,6 +22,7 @@ export function App({ api }: AppProps) {
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const allergies = NO_ALLERGIES;
+  const listField = useRef<HTMLTextAreaElement>(null);
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -50,6 +51,7 @@ export function App({ api }: AppProps) {
               setEmptyListTried(false);
             }}
             onSubmit={propose}
+            fieldRef={listField}
             message={
               emptyListTried
                 ? EMPTY_LIST
@@ -69,7 +71,12 @@ export function App({ api }: AppProps) {
             No podemos conectar con el servidor. Prueba a recargar la página.
           </p>
         )}
-        <ProposalsView state={proposals.state} />
+        <ProposalsView
+          state={proposals.state}
+          onEditList={() => {
+            listField.current?.focus();
+          }}
+        />
       </main>
     </div>
   );

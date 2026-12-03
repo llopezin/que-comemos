@@ -2,12 +2,19 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
-import { renderApp } from "../../test/support/render-app";
-import { success } from "../../test/support/scenarios";
+import { renderApp, type RenderAppOptions } from "../../test/support/render-app";
+import type { AllergyProfile } from "../shared/allergens";
+import {
+  injection,
+  noSafeRecipes,
+  someDiscarded,
+  success,
+  type ProposalsScenario,
+} from "../../test/support/scenarios";
 
-function renderWithAi(scripts: readonly Script[] = []) {
+function renderWithAi(scripts: readonly Script[] = [], network?: RenderAppOptions["network"]) {
   const ai = createFakeAiClient(scripts);
-  const rendered = renderApp({ deps: { aiClientFactory: () => ai } });
+  const rendered = renderApp({ deps: { aiClientFactory: () => ai }, network });
   const posts = () => rendered.requests.filter((request) => request.method === "POST");
   return { ai, posts, ...rendered };
 }
@@ -125,5 +132,86 @@ describe("the Ingredient List field", () => {
     await screen.findByText(/^La lista es demasiado larga/);
     await user.type(list(), "{Backspace}");
     expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
+  });
+});
+
+/**
+ * Sends `allergies` as the Allergy Profile of every proposals request, so the
+ * server's Allergen Check runs against it until the profile checklist lands.
+ */
+function withProfile(allergies: AllergyProfile): RenderAppOptions["network"] {
+  return async (request, forward) => {
+    if (request.method !== "POST") return forward(request);
+    const body = (await request.json()) as Record<string, unknown>;
+    return forward(
+      new Request(request.url, {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify({ ...body, allergies }),
+        signal: request.signal,
+      }),
+    );
+  };
+}
+
+async function proposeScenario(scenario: ProposalsScenario) {
+  const user = userEvent.setup();
+  const rendered = renderWithAi(scenario.scripts, withProfile(scenario.allergies));
+  await user.type(list(), scenario.ingredients);
+  await user.click(proponer());
+  return { user, ...rendered };
+}
+
+const shownNames = (proposals: HTMLElement) =>
+  within(proposals)
+    .getAllByRole("listitem")
+    .map((item) => within(item).getByRole("heading").textContent);
+
+describe("allergen-violating recipes (row 7)", () => {
+  it("says how many recipes were discarded, in the plural, above the safe cards", async () => {
+    await proposeScenario(someDiscarded);
+
+    const proposals = await screen.findByRole("list", { name: "Propuestas" });
+    expect(shownNames(proposals)).toEqual(["Tortilla de patatas"]);
+    const notice = screen.getByText(
+      "Hemos descartado 2 recetas que no encajaban con tu perfil de alergias.",
+    );
+    expect(
+      notice.compareDocumentPosition(proposals) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("says it in the singular for one", async () => {
+    await proposeScenario(injection);
+
+    const proposals = await screen.findByRole("list", { name: "Propuestas" });
+    expect(shownNames(proposals)).toEqual(["Arroz con tomate y huevo"]);
+    screen.getByText("Hemos descartado 1 receta que no encajaba con tu perfil de alergias.");
+  });
+
+  it("shows no notice when nothing was discarded", async () => {
+    const user = userEvent.setup();
+    renderWithAi(success.scripts);
+
+    await user.type(list(), success.ingredients);
+    await user.click(proponer());
+    await screen.findByRole("list", { name: "Propuestas" });
+
+    expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
+  });
+
+  it("shows the empty state when nothing safe is left, and its action focuses the list", async () => {
+    const { user } = await proposeScenario(noSafeRecipes);
+
+    await screen.findByText(
+      "No hemos encontrado recetas seguras con estos ingredientes para tu perfil.",
+    );
+    expect(screen.queryByRole("list", { name: "Propuestas" })).toBeNull();
+    expect(screen.queryByText(/^Hemos descartado/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Editar la lista" }));
+
+    expect(document.activeElement).toBe(list());
+    expect((list() as HTMLTextAreaElement).value).toBe(noSafeRecipes.ingredients);
   });
 });

@@ -1,4 +1,4 @@
-import { useId, type SyntheticEvent } from "react";
+import { useId, type Ref, type SyntheticEvent } from "react";
 import { codePointLength, INGREDIENT_LIST_MAX } from "../shared/ingredient-list";
 
 export interface IngredientListFormProps {
@@ -7,6 +7,8 @@ export interface IngredientListFormProps {
   onSubmit: () => void;
   /** The inline message under the field: the empty-list or too-long text. */
   message: string | undefined;
+  /** The textarea, so other parts of the page can focus it. */
+  fieldRef?: Ref<HTMLTextAreaElement>;
 }
 
 /** «Lo que tienes»: the Ingredient List, its live counter and Proponer. */
@@ -15,6 +17,7 @@ export function IngredientListForm({
   onChange,
   onSubmit,
   message,
+  fieldRef,
 }: IngredientListFormProps) {
   const fieldId = useId();
   const messageId = useId();
@@ -32,6 +35,7 @@ export function IngredientListForm({
         Lo que tienes
       </label>
       <textarea
+        ref={fieldRef}
         id={fieldId}
         value={value}
         onChange={(event) => {
