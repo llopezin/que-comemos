@@ -135,7 +135,8 @@ function summarise(
   };
 }
 
-function stat(values: readonly number[]): Stat | null {
+/** Mean and p50 of `values`; `null` when there are none. */
+export function stat(values: readonly number[]): Stat | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);

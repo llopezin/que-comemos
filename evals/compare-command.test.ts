@@ -195,4 +195,27 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Juez: Cantidades realistas")).toEqual(["3.50", "3.00"]);
     expect(row(stdout, "Juez: Respeta la petición")).toEqual(["4.50", "2.00"]);
   });
+
+  it("shows the p50 latency and time to first token per route, over the runs", async () => {
+    const a = await writeReport("a.json", reportA());
+    const b = await writeReport("b.json", reportB());
+
+    const { stdout } = await compare([a, b]);
+
+    expect(row(stdout, "Latencia p50, propuesta")).toEqual(["5.0 s", "1.5 s"]);
+    expect(row(stdout, "Primer token p50, propuesta")).toEqual(["0.9 s", "0.3 s"]);
+    expect(row(stdout, "Latencia p50, turno de adaptación")).toEqual(["2.5 s", "2.5 s"]);
+    expect(row(stdout, "Primer token p50, turno de adaptación")).toEqual(["0.4 s", "0.4 s"]);
+  });
+
+  it("estimates the cost per Recipe proposal and per Adaptation turn as the mean over the route's runs", async () => {
+    const a = await writeReport("a.json", reportA());
+    const b = await writeReport("b.json", reportB());
+
+    const { stdout } = await compare([a, b]);
+
+    // A: (0.01 + 0.02 + 0.03) / 3 and (0.004 + 0.006) / 2; B: (0.002 + 0.004) / 2 and 0.005.
+    expect(row(stdout, "Coste por propuesta de recetas")).toEqual(["0.0200 USD", "0.0030 USD"]);
+    expect(row(stdout, "Coste por turno de adaptación")).toEqual(["0.0050 USD", "0.0050 USD"]);
+  });
 });

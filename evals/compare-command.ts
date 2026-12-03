@@ -3,9 +3,18 @@
 // report. Calls no model: it needs no key.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { CHECK_NAMES, type CheckName } from "./cases";
+import { CHECK_NAMES, type CheckName, type Route } from "./cases";
 import { JUDGE_CRITERIA, type JudgeCriterion } from "./judge/rubric";
-import { CHECK_LABELS, CRITERION_LABELS, fraction, type Report } from "./report";
+import {
+  CHECK_LABELS,
+  CRITERION_LABELS,
+  fraction,
+  seconds,
+  stat,
+  usd,
+  type Report,
+  type RunRecord,
+} from "./report";
 
 export interface CompareDeps {
   /** Report paths are resolved against it. */
@@ -45,6 +54,20 @@ function renderTable(reports: readonly Report[]): string {
         ? []
         : [[`Juez: ${CRITERION_LABELS[criterion]}`, ...cells.map((cell) => cell ?? NONE)]];
     }),
+    ...(["recipes", "chat"] as const).flatMap((route): [string, ...string[]][] => [
+      [
+        `Latencia p50, ${ROUTE_UNITS[route]}`,
+        ...reports.map((r) => p50Cell(runsOn(r, route).map((run) => run.latencyMs))),
+      ],
+      [
+        `Primer token p50, ${ROUTE_UNITS[route]}`,
+        ...reports.map((r) =>
+          p50Cell(runsOn(r, route).flatMap((run) => (run.ttftMs === null ? [] : [run.ttftMs]))),
+        ),
+      ],
+    ]),
+    ["Coste por propuesta de recetas", ...reports.map((r) => costCell(runsOn(r, "recipes")))],
+    ["Coste por turno de adaptación", ...reports.map((r) => costCell(runsOn(r, "chat")))],
   ];
   const [header, ...body] = rows;
   const lines = [
@@ -87,6 +110,33 @@ function judgeCell(report: Report, criterion: JudgeCriterion): string | undefine
     cards += summary.judge.cards;
   }
   return cards === 0 ? undefined : (total / cards).toFixed(2);
+}
+
+/** What one run on the route is: one Recipe proposal, or one Adaptation turn. */
+const ROUTE_UNITS: Readonly<Record<Route, string>> = {
+  recipes: "propuesta",
+  chat: "turno de adaptación",
+};
+
+/** Every run of the report's cases on `route`. */
+function runsOn(report: Report, route: Route): RunRecord[] {
+  return report.cases.filter((c) => c.route === route).flatMap((c) => c.runs);
+}
+
+/** The p50 over the runs themselves, not over the per-case p50s. */
+function p50Cell(values: readonly number[]): string {
+  const s = stat(values);
+  return s === null ? NONE : seconds(s.p50);
+}
+
+/**
+ * The mean app cost of a run on the route, failed runs included, the judge's
+ * tokens left out. "sin precio" when no run is priced.
+ */
+function costCell(runs: readonly RunRecord[]): string {
+  if (runs.length === 0) return NONE;
+  const s = stat(runs.flatMap((run) => (run.costUsd === null ? [] : [run.costUsd])));
+  return s === null ? "sin precio" : usd(s.mean);
 }
 
 function tableRow(cells: readonly string[]): string {
