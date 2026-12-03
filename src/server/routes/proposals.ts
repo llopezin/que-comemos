@@ -14,7 +14,7 @@ import {
 import type { AiClient, AiClientErrorKind } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
-import { createTokenBucketLimiter } from "../limiter";
+import type { RouteLimits } from "../limiter";
 import {
   proposeRecipes,
   type ProposalOutcome,
@@ -23,9 +23,8 @@ import {
 
 const METER_NAME = "quecomemos-api";
 
-export function proposalsRoute(deps: AppDeps) {
+export function proposalsRoute(deps: AppDeps, { ipFloor }: RouteLimits) {
   const route = new Hono();
-  const ipFloor = createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock });
 
   route.post("/", async (c) => {
     // 1. Validation (400).

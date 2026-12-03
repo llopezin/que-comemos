@@ -9,6 +9,11 @@ export interface Limiter {
   take(key: string): LimitDecision;
 }
 
+/** The limits a route charges. createApp builds one of each and shares it across routes. */
+export interface RouteLimits {
+  ipFloor: Limiter;
+}
+
 export interface TokenBucketOptions {
   /** Requests allowed in a burst, and per window. */
   limit: number;
