@@ -1,6 +1,7 @@
 // The one module every server call goes through. It takes `fetch` so tests
 // can route calls into the in-process server (see test/support/render-app).
 import { SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
+import { WEB_SERVICE_NAME } from "../shared/telemetry";
 
 export type Fetch = typeof globalThis.fetch;
 
@@ -12,7 +13,7 @@ export interface Api {
 }
 
 /** The browser's tracer. A no-op until `initTelemetry()` registers a provider. */
-export const webTracer = (): Tracer => trace.getTracer("quecomemos-web");
+export const webTracer = (): Tracer => trace.getTracer(WEB_SERVICE_NAME);
 
 /**
  * Each call reads `globalThis.fetch` at call time, so the fetch instrumentation

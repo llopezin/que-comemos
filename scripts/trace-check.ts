@@ -17,6 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { BROWSER_TRACES_PATH, WEB_SERVICE_NAME } from "../src/shared/telemetry.ts";
 
 const grafana = process.env.GRAFANA_URL ?? "http://localhost:3000";
 const otlpEndpoint = process.env.OTLP_ENDPOINT ?? "http://localhost:4318";
@@ -62,7 +63,7 @@ function browserSpans(): unknown {
     resourceSpans: [
       {
         resource: {
-          attributes: [{ key: "service.name", value: { stringValue: "quecomemos-web" } }],
+          attributes: [{ key: "service.name", value: { stringValue: WEB_SERVICE_NAME } }],
         },
         scopeSpans: [
           {
@@ -170,13 +171,13 @@ async function main(): Promise<void> {
       exited,
     ]);
 
-    log(`trace ${traceId}: posting the browser spans to /otel/v1/traces`);
-    const exported = await fetch(`${app}/otel/v1/traces`, {
+    log(`trace ${traceId}: posting the browser spans to ${BROWSER_TRACES_PATH}`);
+    const exported = await fetch(`${app}${BROWSER_TRACES_PATH}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(browserSpans()),
     });
-    if (!exported.ok) throw new Error(`/otel/v1/traces answered ${String(exported.status)}`);
+    if (!exported.ok) throw new Error(`${BROWSER_TRACES_PATH} answered ${String(exported.status)}`);
 
     const health = await fetch(`${app}/api/health`, {
       headers: { traceparent: `00-${traceId}-${fetchSpanId}-01` },

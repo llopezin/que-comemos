@@ -2,6 +2,7 @@ import { context } from "@opentelemetry/api";
 import { getRPCMetadata, RPCType } from "@opentelemetry/core";
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
+import { OTEL_PROXY_PREFIX } from "../shared/telemetry";
 import type { AppLogger, Clock } from "./deps";
 
 /**
@@ -22,7 +23,7 @@ export function requestTelemetry(logger: AppLogger, clock: Clock): MiddlewareHan
       metadata.route = route;
     }
 
-    if (c.req.path.startsWith("/otel/")) return;
+    if (c.req.path.startsWith(`${OTEL_PROXY_PREFIX}/`)) return;
     logger.info(
       {
         method: c.req.method,

@@ -10,6 +10,7 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { BatchLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { PeriodicExportingMetricReader } from "@opentelemetry/sdk-metrics";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace";
+import { OTEL_PROXY_PREFIX } from "../shared/telemetry";
 import { loadProcessConfig } from "./env";
 
 const DEV_METRIC_INTERVAL_MS = 5_000;
@@ -44,7 +45,8 @@ if (config.otlpEndpoint !== undefined) {
     instrumentations: [
       new HttpInstrumentation({
         // The browser's own span exports are not traced.
-        ignoreIncomingRequestHook: (request) => request.url?.startsWith("/otel/") ?? false,
+        ignoreIncomingRequestHook: (request) =>
+          request.url?.startsWith(`${OTEL_PROXY_PREFIX}/`) ?? false,
       }),
       new PinoInstrumentation(),
     ],

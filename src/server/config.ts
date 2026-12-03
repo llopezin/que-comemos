@@ -1,3 +1,5 @@
+import { DEFAULT_PORT } from "../shared/server";
+
 export type Environment = "development" | "production" | "test";
 
 const ENVIRONMENTS: readonly Environment[] = ["development", "production", "test"];
@@ -37,7 +39,7 @@ function optional(value: string | undefined): string | undefined {
 }
 
 function parsePort(value: string | undefined): number {
-  if (value === undefined) return 8787;
+  if (value === undefined) return DEFAULT_PORT;
   const port = Number(value);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`PORT must be an integer between 0 and 65535, got "${value}"`);

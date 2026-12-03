@@ -14,6 +14,7 @@ import {
   TracerProvider,
   type SpanExporter,
 } from "@opentelemetry/sdk-trace";
+import { BROWSER_TRACES_PATH, OTEL_PROXY_PREFIX, WEB_SERVICE_NAME } from "../shared/telemetry";
 
 export interface TelemetryOptions {
   /** Defaults to OTLP over HTTP to `{origin}/otel/v1/traces`. */
@@ -30,9 +31,9 @@ export interface Telemetry {
 /** Call once, before the first server call. `main.tsx` skips it in tests. */
 export function initTelemetry(options: TelemetryOptions = {}): Telemetry {
   const exporter =
-    options.exporter ?? new OTLPTraceExporter({ url: `${location.origin}/otel/v1/traces` });
+    options.exporter ?? new OTLPTraceExporter({ url: `${location.origin}${BROWSER_TRACES_PATH}` });
   const provider = new TracerProvider({
-    resource: resourceFromAttributes({ "service.name": "quecomemos-web" }),
+    resource: resourceFromAttributes({ "service.name": WEB_SERVICE_NAME }),
     spanProcessors: [new BatchSpanProcessor({ exporter })],
   });
 
@@ -50,7 +51,7 @@ export function initTelemetry(options: TelemetryOptions = {}): Telemetry {
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       new FetchInstrumentation({
         // The exporter's own requests are not traced.
-        ignoreUrls: [/\/otel\/v1\//],
+        ignoreUrls: [new RegExp(`${OTEL_PROXY_PREFIX}/v1/`)],
         ignoreNetworkEvents: true,
       }),
     ],

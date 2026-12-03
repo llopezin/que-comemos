@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { OTLP_TRACES_PATH } from "../shared/telemetry";
 import type { AppLogger } from "./deps";
 
 export interface OtelProxyDeps {
@@ -15,10 +16,10 @@ export interface OtelProxyDeps {
 export function otelProxy({ otlpEndpoint, fetch, logger }: OtelProxyDeps) {
   const app = new Hono();
 
-  app.post("/v1/traces", async (c) => {
+  app.post(OTLP_TRACES_PATH, async (c) => {
     if (otlpEndpoint === undefined) return c.body(null, 204);
 
-    const url = `${otlpEndpoint}/v1/traces`;
+    const url = `${otlpEndpoint}${OTLP_TRACES_PATH}`;
     const headers = new Headers();
     const contentType = c.req.header("content-type");
     if (contentType !== undefined) headers.set("content-type", contentType);
