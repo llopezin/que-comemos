@@ -37,7 +37,8 @@ export function personCookie(): MiddlewareHandler {
 
 /** The Person id `personCookie` put on the context. Throws if it isn't mounted. */
 export function personIdOf(c: Context): string {
-  const personId = c.get("personId") as string | undefined;
-  if (personId === undefined) throw new Error("personCookie() must run before this route");
+  const personId = c.get("personId");
+  // Typed as always set; at runtime it is missing when the middleware isn't mounted.
+  if (!personId) throw new Error("personCookie() must run before this route");
   return personId;
 }
