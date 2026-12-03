@@ -14,7 +14,7 @@ import {
   text,
   type Script,
 } from "../../../test/support/fake-ai-client";
-import { cards, chatTextOnly } from "../../../test/support/scenarios";
+import { cards, chatInvalidThenValid, chatTextOnly } from "../../../test/support/scenarios";
 import { testDeps } from "../../../test/support/server-deps";
 import { enableAsyncContext, inRequestSpan } from "../../../test/support/request-span";
 import { readSseEvents } from "../../../test/support/sse";
@@ -154,6 +154,25 @@ describe("charging the Usage Limit (row 11)", () => {
     expect(ai.calls).toHaveLength(2);
   });
 
+  it("charges a chat turn's correction call too", async () => {
+    // An invalid card, then the corrected one: 300,000 output tokens on haiku each, $0.30 in all.
+    const { ai, chat } = setup(
+      chatInvalidThenValid.scripts.map((script) =>
+        script.map((step) =>
+          step.type === "done" ? done({ usage: outputTokens(300_000) }) : step,
+        ),
+      ),
+    );
+
+    const first = await chat(ANA);
+    expect(readSseEvents(await first.text()).map((event) => event.event)).toContain("card");
+
+    expect((await chat(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(2);
+  });
+
+  // Retries happen inside the AI Client, which sums every attempt's usage into
+  // the one call's: the three-attempt failure below is the retries case.
   it("charges a failed proposal for the usage its attempts reported", async () => {
     // Three attempts that reported $0.30 on sonnet between them, then the call failed.
     const { ai, propose } = setup([
