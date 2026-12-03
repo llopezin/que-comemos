@@ -8,12 +8,15 @@ import { describe, expect, it } from "vitest";
 import {
   createFakeAiClient,
   done,
+  fail,
+  hangUntilAbort,
   output,
   text,
   type Script,
 } from "../../../test/support/fake-ai-client";
 import { cards, chatTextOnly } from "../../../test/support/scenarios";
 import { testDeps } from "../../../test/support/server-deps";
+import { readSseEvents } from "../../../test/support/sse";
 import type { Usage } from "../ai-client";
 import { createApp } from "../app";
 import { loadConfig } from "../config";
@@ -49,25 +52,25 @@ function proposal(usage: Usage): Script {
   return [output({ cards: [cards.tortilla, cards.revuelto] }), done({ usage })];
 }
 
-function setup(scripts: readonly Script[], options: { dailyUsd?: number } = {}) {
+function setup(scripts: readonly Script[]) {
   const ai = createFakeAiClient(scripts);
-  const base = loadConfig({});
-  const config = {
-    ...base,
-    usageLimit: { ...base.usageLimit, dailyUsd: options.dailyUsd ?? base.usageLimit.dailyUsd },
-  };
   const app = createApp(
-    testDeps({ config, clock: { now: () => new Date(T0) }, aiClientFactory: () => ai }),
+    testDeps({ clock: { now: () => new Date(T0) }, aiClientFactory: () => ai }),
   );
-  const send = async (path: string, body: unknown, personId?: string) => {
-    const res = await app.request(path, {
+  /** Sends the request and returns as soon as the headers are in. */
+  const open = (path: string, body: unknown, personId?: string, signal?: AbortSignal) =>
+    app.request(path, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         ...(personId === undefined ? {} : { cookie: `qc_pid=${personId}` }),
       },
       body: JSON.stringify(body),
+      signal,
     });
+  /** Sends the request and reads the whole body, so the route has charged. */
+  const send = async (path: string, body: unknown, personId?: string) => {
+    const res = await open(path, body, personId);
     await res.clone().text();
     return res;
   };
@@ -75,6 +78,10 @@ function setup(scripts: readonly Script[], options: { dailyUsd?: number } = {}) 
     ai,
     propose: (personId?: string) => send("/api/proposals", proposalsBody, personId),
     chat: (personId?: string) => send("/api/adaptations", chatBody, personId),
+    openProposal: (personId: string, signal: AbortSignal) =>
+      open("/api/proposals", proposalsBody, personId, signal),
+    openChat: (personId: string, signal: AbortSignal) =>
+      open("/api/adaptations", chatBody, personId, signal),
   };
 }
 
@@ -116,5 +123,91 @@ describe("charging the Usage Limit (row 11)", () => {
 
     expect((await propose(ANA)).status).toBe(429);
     expect(ai.calls).toHaveLength(3);
+  });
+
+  it("charges the correction call too", async () => {
+    // Two calls of $0.15 on sonnet: $0.30. The first alone would leave the Person under the cap.
+    const { ai, propose } = setup([
+      [output({ cards: [cards.tortilla] }), done({ usage: outputTokens(15_000) })],
+      proposal(outputTokens(15_000)),
+    ]);
+
+    const first = await propose(ANA);
+    expect(readSseEvents(await first.text()).map((event) => event.event)).toEqual(["result"]);
+
+    expect((await propose(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(2);
+  });
+
+  it("charges a failed proposal for the usage its attempts reported", async () => {
+    // Three attempts that reported $0.30 on sonnet between them, then the call failed.
+    const { ai, propose } = setup([
+      [fail("overloaded", { attempts: 3, usage: outputTokens(30_000) })],
+    ]);
+
+    const first = await propose(ANA);
+    expect(readSseEvents(await first.text())).toEqual([
+      { event: "error", data: { kind: "overloaded" } },
+    ]);
+
+    expect((await propose(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("charges a chat turn cut mid-stream for what it used", async () => {
+    // $0.30 on haiku before the stream was cut.
+    const { ai, chat } = setup([
+      [text("Sí, pue"), fail("stream_interrupted", { usage: outputTokens(600_000) })],
+    ]);
+
+    expect((await chat(ANA)).status).toBe(200);
+
+    expect((await chat(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("charges a cancelled proposal after the client has disconnected", async () => {
+    const { ai, openProposal, propose } = setup([
+      [hangUntilAbort({ usage: outputTokens(30_000) })],
+    ]);
+    const controller = new AbortController();
+
+    const res = await openProposal(ANA, controller.signal);
+    await expect.poll(() => ai.calls.length).toBe(1);
+    controller.abort();
+    expect(await res.text()).toBe("");
+
+    expect((await propose(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("charges a partly streamed chat turn after the client has disconnected", async () => {
+    const { ai, openChat, chat } = setup([
+      [text("Sí, "), hangUntilAbort({ usage: outputTokens(600_000) })],
+    ]);
+    const controller = new AbortController();
+
+    const res = await openChat(ANA, controller.signal);
+    if (res.body === null) throw new Error("no body");
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toContain("event: text");
+    controller.abort();
+    await reader.cancel();
+
+    expect((await chat(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("charges a first request without a cookie to the id issued in its Set-Cookie", async () => {
+    const { ai, propose } = setup([proposal(outputTokens(30_000)), proposal(outputTokens(0))]);
+
+    const first = await propose();
+    const issued = /qc_pid=([0-9a-f-]{36})/.exec(first.headers.get("set-cookie") ?? "")?.[1];
+    if (issued === undefined) throw new Error("no qc_pid issued");
+
+    expect((await propose(issued)).status).toBe(429);
+    expect((await propose(ANA)).status).toBe(200);
+    expect(ai.calls).toHaveLength(2);
   });
 });
