@@ -29,6 +29,10 @@ export const ATTR = {
   costEstimated: "quecomemos.cost.estimated",
   repair: "quecomemos.repair",
   errorType: "error.type",
+  httpStatusCode: "http.response.status_code",
+  retryDelay: "quecomemos.retry.delay",
+  streamPhase: "quecomemos.stream.phase",
+  cancelReason: "quecomemos.cancel.reason",
 } as const;
 
 /** semconv's advisory buckets for GenAI durations, in seconds. */
@@ -85,7 +89,29 @@ export function createGenAiInstruments(meterProvider: MeterProvider) {
     description: "Estimated cost of GenAI calls, from the per-model price table.",
   });
 
+  const attemptErrors = meter.createCounter("quecomemos.gen_ai.attempt.errors", {
+    unit: "{attempt}",
+    description: "Failed attempts of GenAI calls, by error.type. Cancellations excluded.",
+  });
+  const retries = meter.createCounter("quecomemos.gen_ai.retries", {
+    unit: "{retry}",
+    description: "Attempts the AI Client retried.",
+  });
+  const cancellations = meter.createCounter("quecomemos.gen_ai.cancellations", {
+    unit: "{call}",
+    description: "GenAI calls cancelled by the caller, by cancel.reason.",
+  });
+
   return {
+    recordAttemptError(errorType: string, shared: Attributes): void {
+      attemptErrors.add(1, { ...shared, [ATTR.errorType]: errorType });
+    },
+    recordRetry(shared: Attributes): void {
+      retries.add(1, shared);
+    },
+    recordCancellation(reason: string, shared: Attributes): void {
+      cancellations.add(1, { ...shared, [ATTR.cancelReason]: reason });
+    },
     /** Per attempt: only known, positive counts, failed attempts included. */
     recordUsage(usage: Usage, estimatedCost: number | undefined, shared: Attributes): void {
       const counts: [typeof inputTokens, number][] = [

@@ -30,6 +30,7 @@ import {
   type Usage,
 } from "../ai-client";
 import type { Config } from "../config";
+import type { RetryConfig } from "./config";
 import type { AppLogger, Clock, Random } from "../deps";
 import { estimateCost } from "./cost";
 import {
@@ -63,6 +64,8 @@ export function createAnthropicAiClient(apiKey: string, deps: AnthropicAiClientD
   const adapter: Adapter = {
     anthropic,
     clock: deps.clock,
+    random: deps.random,
+    logger: deps.logger,
     config: deps.config,
     tracer: deps.tracerProvider.getTracer(TELEMETRY_SCOPE),
     instruments: createGenAiInstruments(deps.meterProvider),
@@ -79,6 +82,8 @@ export function createAnthropicAiClient(apiKey: string, deps: AnthropicAiClientD
 interface Adapter {
   anthropic: Anthropic;
   clock: Clock;
+  random: Random;
+  logger: AppLogger;
   config: Config;
   tracer: Tracer;
   instruments: GenAiInstruments;
@@ -102,6 +107,27 @@ interface AttemptResult {
   /** Epoch ms of the first text chunk, if any arrived. */
   firstChunkAt: number | undefined;
 }
+
+/** Why one attempt failed, with what the retry loop needs to decide what comes next. */
+class AttemptFailure extends Error {
+  constructor(
+    readonly kind: AiClientErrorKind,
+    /** This attempt's usage only. */
+    readonly usage: Usage,
+    /** A `retry-after` the response asked for, in ms. */
+    readonly retryAfterMs: number | undefined,
+  ) {
+    super(`attempt failed: ${kind}`);
+  }
+}
+
+/** Kinds the loop retries, before the first event reaches the caller. */
+const RETRYABLE: ReadonlySet<AiClientErrorKind> = new Set([
+  "rate_limited",
+  "overloaded",
+  "server_error",
+  "stream_interrupted",
+]);
 
 async function* proposeRecipes(
   adapter: Adapter,
@@ -146,24 +172,55 @@ async function* proposeRecipes(
     },
   };
 
+  // The retry loop. Nothing reaches the caller until an attempt has read the
+  // whole stream, so every retryable failure is still "before the first event".
+  let usage: Usage = ZERO_USAGE;
+  let attempts = 0;
+  let delayMs = 0;
   let result: AttemptResult;
   try {
-    // One attempt for now: "Adapter retries, timeouts and the health-data
-    // guarantee" wraps this call in the retry loop.
-    result = await runAttempt(adapter, { request, signal, number: 1, chatContext, prompt, shared });
+    for (;;) {
+      attempts += 1;
+      try {
+        result = await runAttempt(adapter, {
+          request,
+          signal,
+          number: attempts,
+          retryDelayMs: delayMs,
+          chatContext,
+          prompt,
+          shared,
+        });
+        usage = addUsage(usage, result.usage);
+        break;
+      } catch (error) {
+        const failure =
+          error instanceof AttemptFailure
+            ? error
+            : new AttemptFailure("stream_interrupted", ZERO_USAGE, undefined);
+        usage = addUsage(usage, failure.usage);
+        const next = nextDelay(adapter, failure, attempts);
+        if (next === undefined) throw new AiClientError(failure.kind, { attempts, usage });
+        adapter.instruments.recordRetry(shared);
+        delayMs = next;
+        if (!(await sleep(delayMs, signal))) {
+          throw new AiClientError("aborted", { attempts, usage });
+        }
+      }
+    }
   } catch (error) {
     endChatWithError(adapter, chat, error, { startedAt, shared });
     throw error;
   }
 
   const seconds = (adapter.clock.now().getTime() - startedAt) / 1000;
-  const cost = estimateCost(model, result.usage);
+  const cost = estimateCost(model, usage);
   chat.setAttributes({
     ...(result.responseId === undefined ? {} : { [ATTR.responseId]: result.responseId }),
     ...(result.responseModel === undefined ? {} : { [ATTR.responseModel]: result.responseModel }),
     [ATTR.responseFinishReasons]: [result.stopReason],
-    ...usageAttributes(result.usage),
-    [ATTR.attempt]: 1,
+    ...usageAttributes(usage),
+    [ATTR.attempt]: attempts,
     ...(cost === undefined ? {} : { [ATTR.costEstimated]: cost }),
   });
   if (result.firstChunkAt !== undefined) {
@@ -175,7 +232,49 @@ async function* proposeRecipes(
   chat.end();
 
   yield { type: "output", value: toOutput(result) };
-  yield { type: "done", stopReason: result.stopReason, usage: result.usage };
+  yield { type: "done", stopReason: result.stopReason, usage };
+}
+
+/** The wait before the next attempt in ms, or `undefined` to give up. */
+function nextDelay(
+  adapter: Adapter,
+  failure: AttemptFailure,
+  attempts: number,
+): number | undefined {
+  const retry: RetryConfig = adapter.config.ai.retry;
+  if (!RETRYABLE.has(failure.kind) || attempts >= retry.maxAttempts) return undefined;
+  if (failure.retryAfterMs !== undefined) {
+    // Honoured up to the cap. Above it, waiting would outlast the Person's patience.
+    return failure.retryAfterMs > retry.retryAfterCapMs ? undefined : failure.retryAfterMs;
+  }
+  // Capped exponential backoff, keeping 50–100 % of it as jitter.
+  const backoff = Math.min(retry.backoffMaxMs, retry.backoffBaseMs * 2 ** (attempts - 1));
+  return Math.round(backoff * (0.5 + adapter.random() * 0.5));
+}
+
+/** Waits `ms`. Resolves `false` at once if the signal aborts first. */
+function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
+    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
+  };
 }
 
 /** The parsed JSON if the text parses, otherwise the raw text; null when empty or refused. */
@@ -192,16 +291,28 @@ interface AttemptOptions {
   request: Anthropic.MessageCreateParamsStreaming;
   signal: AbortSignal;
   number: number;
+  /** The wait before this attempt, in ms. */
+  retryDelayMs: number;
   chatContext: Context;
   prompt: Attributes;
   shared: Attributes;
 }
 
-/** One request, read to the end. Throws an `AiClientError` carrying the usage seen so far. */
+/** Where an attempt was when it ended. */
+type StreamPhase = "request" | "response" | "streaming" | "done";
+
+/** One request, read to the end. Throws an `AttemptFailure` carrying this attempt's usage. */
 async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<AttemptResult> {
+  const { retry } = adapter.config.ai;
   const span = adapter.tracer.startSpan(
     "claude.attempt",
-    { attributes: { [ATTR.attempt]: options.number, ...options.prompt } },
+    {
+      attributes: {
+        [ATTR.attempt]: options.number,
+        ...options.prompt,
+        [ATTR.retryDelay]: options.retryDelayMs / 1000,
+      },
+    },
     options.chatContext,
   );
   let usage: Usage = ZERO_USAGE;
@@ -210,12 +321,32 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
   let responseId: string | undefined;
   let responseModel: string | undefined;
   let firstChunkAt: number | undefined;
+  let phase: StreamPhase = "request";
+
+  // Our own timers abort this attempt only, and say why.
+  const attemptController = new AbortController();
+  let expired: "timeout" | "stalled" | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms: number, kind: "timeout" | "stalled") => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      expired = kind;
+      attemptController.abort();
+    }, ms);
+  };
 
   try {
-    const stream = await adapter.anthropic.messages.create(options.request, {
-      signal: options.signal,
-    });
+    arm(retry.firstByteTimeoutMs, "timeout");
+    const { data: stream, response } = await adapter.anthropic.messages
+      .create(options.request, {
+        signal: AbortSignal.any([options.signal, attemptController.signal]),
+      })
+      .withResponse();
+    span.setAttribute(ATTR.httpStatusCode, response.status);
+    phase = "response";
     for await (const event of stream) {
+      phase = "streaming";
+      arm(retry.stallTimeoutMs, "stalled");
       if (event.type === "message_start") {
         responseId = event.message.id;
         responseModel = event.message.model;
@@ -242,26 +373,109 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
         };
       }
     }
-    if (stopReason === undefined) {
-      throw new AiClientError("stream_interrupted", { attempts: options.number, usage });
-    }
+    // The SDK ends an aborted stream quietly, so a missing stop reason may be
+    // an abort, one of our timers, or a cut.
+    if (stopReason === undefined) throw new StreamEndedEarly();
+    phase = "done";
     return { text, stopReason, usage, responseId, responseModel, firstChunkAt };
   } catch (error) {
-    const failure = toAiClientError(error, options.signal, usage, options.number);
-    if (failure.kind !== "aborted") {
-      span.setAttribute(ATTR.errorType, failure.kind);
-      span.setStatus({
-        code: SpanStatusCode.ERROR,
-        message: `attempt failed: ${failure.kind}`,
+    const failure = classify(error, { signal: options.signal, expired, clock: adapter.clock });
+    if (failure.status !== undefined) span.setAttribute(ATTR.httpStatusCode, failure.status);
+    if (failure.kind === "aborted") {
+      // A cancellation is not an error.
+      span.setAttributes({
+        [ATTR.cancelReason]: "client_disconnect",
+        [ATTR.responseFinishReasons]: ["error"],
       });
+    } else {
+      span.setAttribute(ATTR.errorType, failure.errorType);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: `attempt failed: ${failure.kind}` });
+      adapter.instruments.recordAttemptError(failure.errorType, options.shared);
     }
-    throw failure;
+    if (failure.kind === "rejected_request") {
+      // Only the request id and the error type: never the prompt, the
+      // Person's data or the raw message (ADR 0003).
+      adapter.logger.error(
+        { anthropicRequestId: failure.requestId ?? null, errorType: failure.errorType },
+        "Anthropic rejected the request",
+      );
+    }
+    throw new AttemptFailure(failure.kind, usage, failure.retryAfterMs);
   } finally {
+    clearTimeout(timer);
+    span.setAttribute(ATTR.streamPhase, phase);
     const cost = estimateCost(String(options.request.model), usage);
     if (cost !== undefined) span.setAttribute(ATTR.costEstimated, cost);
     adapter.instruments.recordUsage(usage, cost, options.shared);
     span.end();
   }
+}
+
+/** A stream that closed before `message_delta`. */
+class StreamEndedEarly extends Error {}
+
+interface Classified {
+  kind: AiClientErrorKind;
+  /** `error.type` in the SDK's vocabulary: the API error type, else the SDK error class. */
+  errorType: string;
+  status: number | undefined;
+  retryAfterMs: number | undefined;
+  requestId: string | undefined;
+}
+
+/** Maps any attempt failure to the contract's error kinds. Never keeps the SDK's message. */
+function classify(
+  error: unknown,
+  {
+    signal,
+    expired,
+    clock,
+  }: { signal: AbortSignal; expired: "timeout" | "stalled" | undefined; clock: Clock },
+): Classified {
+  const none = { status: undefined, retryAfterMs: undefined, requestId: undefined };
+  // The caller first, then our timers: both surface as an abort, or as a quiet end.
+  if (signal.aborted) return { kind: "aborted", errorType: "aborted", ...none };
+  if (expired !== undefined) return { kind: expired, errorType: expired, ...none };
+  if (error instanceof Anthropic.APIUserAbortError) {
+    return { kind: "aborted", errorType: "aborted", ...none };
+  }
+  if (error instanceof Anthropic.APIConnectionError) {
+    return { kind: "stream_interrupted", errorType: error.name, ...none };
+  }
+  if (!(error instanceof Anthropic.APIError)) {
+    return { kind: "stream_interrupted", errorType: "stream_interrupted", ...none };
+  }
+  const status = typeof error.status === "number" ? error.status : undefined;
+  const errorType = typeof error.type === "string" ? error.type : error.name;
+  return {
+    kind: errorKind(status, errorType),
+    errorType,
+    status,
+    retryAfterMs: retryAfterMs(error.headers as Headers | undefined, clock),
+    requestId: error.requestID ?? undefined,
+  };
+}
+
+function errorKind(status: number | undefined, errorType: string): AiClientErrorKind {
+  if (status === 429) return "rate_limited";
+  if (status === 529) return "overloaded";
+  if (status !== undefined && status >= 500) return "server_error";
+  if (status !== undefined && status >= 400) return "rejected_request";
+  // An error event inside the stream, after the 200.
+  return errorType === "overloaded_error" ? "overloaded" : "stream_interrupted";
+}
+
+/** `retry-after-ms`, else `retry-after` in seconds or as an HTTP date. */
+function retryAfterMs(headers: Headers | undefined, clock: Clock): number | undefined {
+  const millis = Number.parseFloat(headers?.get("retry-after-ms") ?? "");
+  if (Number.isFinite(millis) && millis >= 0) return millis;
+  const value = headers?.get("retry-after");
+  if (value === null || value === undefined || value.trim() === "") return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const date = Date.parse(value);
+  if (Number.isNaN(date)) return undefined;
+  return Math.max(0, date - clock.now().getTime());
 }
 
 function endChatWithError(
@@ -272,9 +486,16 @@ function endChatWithError(
 ): void {
   const kind = error instanceof AiClientError ? error.kind : "stream_interrupted";
   chat.setAttribute(ATTR.responseFinishReasons, ["error"]);
+  if (error instanceof AiClientError) {
+    chat.setAttributes({
+      [ATTR.attempt]: error.attempts,
+      ...usageAttributes(error.usage),
+    });
+  }
   if (kind === "aborted") {
     // A cancellation is not an error, and is left off the duration histogram.
-    chat.setAttribute("quecomemos.cancel.reason", "client_disconnect");
+    chat.setAttribute(ATTR.cancelReason, "client_disconnect");
+    adapter.instruments.recordCancellation("client_disconnect", shared);
   } else {
     chat.setAttribute(ATTR.errorType, kind);
     chat.setStatus({ code: SpanStatusCode.ERROR, message: `AI Client call failed: ${kind}` });
@@ -282,31 +503,4 @@ function endChatWithError(
     adapter.instruments.recordDuration(seconds, { ...shared, [ATTR.errorType]: kind });
   }
   chat.end();
-}
-
-/** Maps any failure to the contract's error kinds. Never keeps the SDK's message. */
-function toAiClientError(
-  error: unknown,
-  signal: AbortSignal,
-  usage: Usage,
-  attempts: number,
-): AiClientError {
-  if (error instanceof AiClientError) return error;
-  const details = { attempts, usage };
-  if (signal.aborted || error instanceof Anthropic.APIUserAbortError) {
-    return new AiClientError("aborted", details);
-  }
-  return new AiClientError(errorKind(error), details);
-}
-
-function errorKind(error: unknown): AiClientErrorKind {
-  if (error instanceof Anthropic.APIConnectionError) return "stream_interrupted";
-  if (!(error instanceof Anthropic.APIError)) return "stream_interrupted";
-  const status = typeof error.status === "number" ? error.status : undefined;
-  if (status === 429) return "rate_limited";
-  if (status === 529) return "overloaded";
-  if (status !== undefined && status >= 500) return "server_error";
-  if (status !== undefined && status >= 400) return "rejected_request";
-  // An error event inside the stream, after the 200.
-  return error.type === "overloaded_error" ? "overloaded" : "stream_interrupted";
 }

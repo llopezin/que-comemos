@@ -7,13 +7,17 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createFakeAnthropicFetch,
+  cutStreamBody,
   errorResponse,
+  hangingResponse,
   messageStreamBody,
   sseResponse,
+  stallingResponse,
   type CannedMessage,
+  type CannedResponse,
 } from "../../../test/support/anthropic-sse";
 import { createTestMetrics } from "../../../test/support/metrics";
 import {
@@ -44,12 +48,13 @@ const INPUT: ProposeRecipesInput = {
 };
 
 /** The real adapter over canned responses, with in-memory telemetry and a clock the fetch moves. */
-function setUp(responses: (() => Response)[], env: Record<string, string> = {}) {
+function setUp(responses: CannedResponse[], env: Record<string, string> = {}) {
   const exporter = new InMemorySpanExporter();
   const tracerProvider = new TracerProvider({
     spanProcessors: [new SimpleSpanProcessor({ exporter })],
   });
   const metrics = createTestMetrics();
+  const logLines: Record<string, unknown>[] = [];
   let now = Date.parse("2026-01-01T00:00:00Z");
   // Each response takes 2 s to arrive.
   const anthropic = createFakeAnthropicFetch(responses, { beforeRespond: () => (now += 2000) });
@@ -60,16 +65,22 @@ function setUp(responses: (() => Response)[], env: Record<string, string> = {}) 
     random: () => 0.5,
     tracerProvider,
     meterProvider: metrics.meterProvider,
-    logger: createLogger({ destination: { write: () => {} } }),
+    logger: createLogger({
+      destination: { write: (line: string) => logLines.push(JSON.parse(line) as never) },
+    }),
     fetch: anthropic.fetch,
   });
 
   return {
     client,
+    logLines,
     requests: anthropic.requests,
     collectMetrics: () => metrics.collect(),
     spans: async () => {
-      await tracerProvider.forceFlush();
+      // forceFlush waits on timers: under fake ones, run them.
+      const flushed = tracerProvider.forceFlush();
+      if (vi.isFakeTimers()) await vi.runAllTimersAsync();
+      await flushed;
       return exporter.getFinishedSpans();
     },
   };
@@ -227,6 +238,9 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
         "gen_ai.prompt.name": "recipes",
         "gen_ai.prompt.version": "recipes@1",
         "quecomemos.repair": "initial",
+        "quecomemos.retry.delay": 0,
+        "http.response.status_code": 200,
+        "quecomemos.stream.phase": "done",
         "quecomemos.cost.estimated": expect.closeTo(0.00865, 10) as unknown,
       });
     });
@@ -355,20 +369,174 @@ describe("the Anthropic AI Client: proposeRecipes", () => {
     });
   });
 
-  describe("on an HTTP error (one attempt until the retry loop lands)", () => {
-    it("throws an AiClientError of the mapped kind, with a fixed span description", async () => {
-      const { client, spans } = setUp([() => errorResponse(529, "overloaded_error")]);
+  describe("the retry loop (row 3)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-      const failure = await collect(client.proposeRecipes(INPUT, { signal: signal() })).catch(
-        (error: unknown) => error,
+    const OK_USAGE = { input: 100, output: 700 };
+    const ok = cannedMessage({ text: JSON.stringify(VALID_OUTPUT), usage: OK_USAGE });
+    const overloaded = () => errorResponse(529, "overloaded_error");
+
+    /** Starts a call and settles it with its events or its error, never rejecting. */
+    function start(stream: AiStream) {
+      return collect(stream).then(
+        (events) => ({ events, error: undefined }),
+        (error: unknown) => ({ events: undefined, error }),
       );
+    }
 
-      expect(failure).toBeInstanceOf(AiClientError);
-      expect(failure).toMatchObject({ kind: "overloaded", attempts: 1 });
+    function attemptSpans(finished: Awaited<ReturnType<ReturnType<typeof setUp>["spans"]>>) {
+      return finished
+        .filter((span) => span.name === "claude.attempt")
+        .sort(
+          (a, b) =>
+            Number(a.attributes["quecomemos.attempt"]) - Number(b.attributes["quecomemos.attempt"]),
+        );
+    }
+
+    it("retries a 529 after a jittered backoff, invisibly to the caller", async () => {
+      const { client, requests, spans } = setUp([overloaded, ok]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      // Base 1 s; jitter keeps 50–100 % of it, so random 0.5 waits 750 ms.
+      await vi.advanceTimersByTimeAsync(749);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const { events } = await call;
+
+      expect(requests).toHaveLength(2);
+      expect(events?.map((event) => event.type)).toEqual(["output", "done"]);
+      const [first, second] = attemptSpans(await spans());
+      expect(first?.attributes).toMatchObject({
+        "quecomemos.attempt": 1,
+        "http.response.status_code": 529,
+        "error.type": "overloaded_error",
+        "quecomemos.retry.delay": 0,
+        "quecomemos.stream.phase": "request",
+      });
+      expect(first?.status.code).toBe(SpanStatusCode.ERROR);
+      expect(second?.attributes).toMatchObject({
+        "quecomemos.attempt": 2,
+        "http.response.status_code": 200,
+        "quecomemos.retry.delay": 0.75,
+        "quecomemos.stream.phase": "done",
+      });
+      expect(second?.attributes["error.type"]).toBeUndefined();
       const chat = (await spans()).find((span) => span.name.startsWith("chat "));
-      expect(chat?.status).toEqual({
-        code: SpanStatusCode.ERROR,
-        message: "AI Client call failed: overloaded",
+      expect(chat?.attributes["quecomemos.attempt"]).toBe(2);
+    });
+
+    it("doubles the backoff per retry, capped at the max", async () => {
+      const { client, requests } = setUp([overloaded, overloaded, ok], {});
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      expect(requests).toHaveLength(2);
+      // The second backoff is 2 s, so 1.5 s with jitter.
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(requests).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await call;
+
+      expect(requests).toHaveLength(3);
+    });
+
+    it.each([
+      [500, "api_error"],
+      [502, "api_error"],
+      [503, "api_error"],
+    ])("retries a %i", async (status, type) => {
+      const { client, requests } = setUp([() => errorResponse(status, type), ok]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events } = await call;
+
+      expect(requests).toHaveLength(2);
+      expect(events?.[0]).toEqual({ type: "output", value: VALID_OUTPUT });
+    });
+
+    it("retries a connection error", async () => {
+      const { client, requests } = setUp([() => Promise.reject(new TypeError("fetch failed")), ok]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events } = await call;
+
+      expect(requests).toHaveLength(2);
+      expect(events?.[0]).toEqual({ type: "output", value: VALID_OUTPUT });
+    });
+
+    it("retries a stream cut before the output, and sums the usage of both attempts", async () => {
+      const cut = () => sseResponse(cutStreamBody({ usage: { input: 40 } }, 1));
+      const { client, requests } = setUp([cut, ok]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events } = await call;
+
+      expect(requests).toHaveLength(2);
+      expect(events?.[1]).toEqual({
+        type: "done",
+        stopReason: "end_turn",
+        usage: {
+          inputTokens: 140,
+          outputTokens: 701,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      });
+    });
+
+    it.each([
+      [529, "overloaded_error", "overloaded"],
+      [429, "rate_limit_error", "rate_limited"],
+      [500, "api_error", "server_error"],
+    ])(
+      "gives up after max attempts of %i, with attempts = N and N attempt spans",
+      async (status, type, kind) => {
+        const failing = () => errorResponse(status, type);
+        const { client, requests, spans } = setUp([failing, failing, failing]);
+
+        const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+        await vi.advanceTimersByTimeAsync(750 + 1500);
+        const { error } = await call;
+
+        expect(requests).toHaveLength(3);
+        expect(error).toBeInstanceOf(AiClientError);
+        expect(error).toMatchObject({ kind, attempts: 3 });
+        const attempts = attemptSpans(await spans());
+        expect(attempts.map((span) => span.attributes["quecomemos.attempt"])).toEqual([1, 2, 3]);
+        expect(attempts.map((span) => span.attributes["error.type"])).toEqual([type, type, type]);
+        const chat = (await spans()).find((span) => span.name.startsWith("chat "));
+        expect(chat?.status).toEqual({
+          code: SpanStatusCode.ERROR,
+          message: `AI Client call failed: ${kind}`,
+        });
+      },
+    );
+
+    it("carries the usage summed over every failed attempt", async () => {
+      const cut = () => sseResponse(cutStreamBody({ usage: { input: 40, cacheRead: 5 } }, 1));
+      const { client } = setUp([cut, cut, cut]);
+
+      const call = start(client.proposeRecipes(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750 + 1500);
+      const { error } = await call;
+
+      expect(error).toMatchObject({
+        kind: "stream_interrupted",
+        attempts: 3,
+        usage: {
+          inputTokens: 120,
+          outputTokens: 3,
+          cacheReadInputTokens: 15,
+          cacheCreationInputTokens: 0,
+        },
       });
     });
   });
