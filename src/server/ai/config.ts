@@ -85,8 +85,8 @@ export function modelEntry(model: string): ModelCatalogEntry | undefined {
 }
 
 /**
- * The shortest prefix each model caches, in tokens. Every model that may serve
- * either route, challengers included: a shorter `system` silently doesn't cache.
+ * The shortest prefix each Claude model caches, in tokens: a shorter `system`
+ * silently doesn't cache. Groq's prompt caching isn't tuned here.
  */
 export const CACHE_MINIMUM_TOKENS: Readonly<Record<string, number>> = {
   "claude-sonnet-5-5": 512,
