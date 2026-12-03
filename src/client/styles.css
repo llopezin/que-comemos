@@ -1,0 +1,77 @@
+/* Mesa de trabajo: variant B on desktop, one column (variant A) on mobile. */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font: 15px/1.45 system-ui, sans-serif;
+  color: #222;
+  background: #faf7f2;
+}
+
+h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+h2 {
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6b5d4f;
+  margin: 14px 0 6px;
+}
+
+.mesa {
+  display: grid;
+  grid-template-columns: 290px 1fr;
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+}
+
+.mesa-header {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 18px;
+  background: #fff;
+  border-bottom: 1px solid #e3d8c8;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.mesa-sidebar {
+  background: #f3ede4;
+  padding: 12px 16px;
+  border-right: 1px solid #e3d8c8;
+}
+
+.mesa-main {
+  padding: 16px 20px;
+}
+
+.server-unreachable {
+  margin: 0;
+  font-size: 13px;
+  color: #7f1d1d;
+}
+
+@media (max-width: 720px) {
+  .mesa {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    min-height: 0;
+  }
+
+  .mesa-header {
+    grid-column: auto;
+  }
+
+  .mesa-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid #e3d8c8;
+  }
+}

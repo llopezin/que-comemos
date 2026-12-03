@@ -3,9 +3,9 @@ import { createApi } from "./api";
 
 describe("checkHealth", () => {
   it("asks GET /api/health and reports ok on a 200", async () => {
-    const urls: string[] = [];
+    const urls: unknown[] = [];
     const api = createApi((input) => {
-      urls.push(String(input));
+      urls.push(input);
       return Promise.resolve(Response.json({ status: "ok" }));
     });
 
