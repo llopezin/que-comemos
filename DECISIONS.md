@@ -53,6 +53,7 @@ Para la primera Eval Run:
 - Una respuesta solo de texto cortada por `max_tokens` se muestra como cortada.
 - Lo que hay y lo que falta de una ficha adaptada se juzga solo con la ficha, sin la lista de ingredientes.
 - Si cambia el perfil y la ficha actual choca con él, se oculta tras el aviso del Allergen Check.
+- **El juez usa los reintentos del SDK (`maxRetries: 2`):** el ADR 0006 da los reintentos al cliente de IA, pero el juez está fuera de la app y de su cliente de IA, así que esos reintentos no tocan a ninguna persona ni a sus trazas.
 
 ## Notas de las construcciones
 

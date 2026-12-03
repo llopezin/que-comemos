@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CALIBRATE_OPTIONS } from "./calibrate-command";
+import { EVAL_OPTIONS } from "./eval-command";
 
 const root = join(import.meta.dirname, "..");
 const readme = readFileSync(join(root, "README.md"), "utf8");
@@ -10,9 +12,9 @@ const scripts = Object.keys(
   (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: object }).scripts,
 );
 
-// The flags `evals/eval-command.ts` and `evals/calibrate-command.ts` parse.
-const EVAL_FLAGS = ["--runs", "--case", "--model-recipes", "--model-chat", "--update-baseline"];
-const CALIBRATE_FLAGS = ["--append"];
+// The flags the commands parse, read from their `parseArgs` options.
+const EVAL_FLAGS = Object.keys(EVAL_OPTIONS).map((name) => `--${name}`);
+const CALIBRATE_FLAGS = Object.keys(CALIBRATE_OPTIONS).map((name) => `--${name}`);
 
 describe("README", () => {
   it("names only pnpm scripts that exist", () => {

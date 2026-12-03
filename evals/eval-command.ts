@@ -315,6 +315,15 @@ function outcomeRecord({ outcome }: RunResult): RunRecord["outcome"] {
   }
 }
 
+/** The flags `pnpm eval` accepts, as `parseArgs` reads them. */
+export const EVAL_OPTIONS = {
+  runs: { type: "string" },
+  "model-recipes": { type: "string" },
+  "model-chat": { type: "string" },
+  "update-baseline": { type: "boolean" },
+  case: { type: "string" },
+} as const;
+
 interface Flags {
   runs: number;
   modelRecipes: string | undefined;
@@ -333,13 +342,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
   try {
     ({ values } = parseArgs({
       args,
-      options: {
-        runs: { type: "string" },
-        "model-recipes": { type: "string" },
-        "model-chat": { type: "string" },
-        "update-baseline": { type: "boolean" },
-        case: { type: "string" },
-      },
+      options: EVAL_OPTIONS,
       strict: true,
       allowPositionals: false,
     }));

@@ -19,6 +19,9 @@ import {
 
 export const CALIBRATION_DIR = path.join("evals", "calibration");
 
+/** The flags `pnpm eval:calibrate` accepts, as `parseArgs` reads them. */
+export const CALIBRATE_OPTIONS = { append: { type: "string" } } as const;
+
 export interface CalibrateDeps {
   /** The real one is the Anthropic judge in `judge/`. */
   judge: Judge;
@@ -44,7 +47,7 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
       values: { append },
     } = parseArgs({
       args,
-      options: { append: { type: "string" } },
+      options: CALIBRATE_OPTIONS,
       strict: true,
       allowPositionals: false,
     }));
