@@ -257,6 +257,23 @@ describe("the server has no API key: a 503 (chat side)", () => {
     expect(within(chat()).getAllByRole("button", { name: "Reintentar" })).toHaveLength(1);
   });
 
+  it("shows the same, with no empty dashed bubble, when the server fails without SSE", async () => {
+    const { person } = await openTortilla([], {
+      network: (request, forward) =>
+        new URL(request.url).pathname === ADAPTATIONS_PATH
+          ? Promise.resolve(new Response("Bad Gateway", { status: 502 }))
+          : forward(request),
+    });
+
+    await sendMessage(person);
+
+    const app = await findAppMessage(GENERIC);
+    within(app).getByRole("button", { name: "Reintentar" });
+    expect(messageField().value).toBe(MESSAGE);
+    expect(chat().querySelector(".chat-incomplete")).toBeNull();
+    expect(within(chat()).queryByText(CUT)).toBeNull();
+  });
+
   it("shows the same on a network error", async () => {
     const { person } = await openTortilla([], {
       network: (request, forward) =>
