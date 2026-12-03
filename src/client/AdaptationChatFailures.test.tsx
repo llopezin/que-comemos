@@ -72,7 +72,7 @@ function expectCardUntouched() {
   within(card).getByText("35 min");
 }
 
-/** The app message holding `copy`, once it shows in the thread. */
+/** The app message holding `copy`, once it shows in the chat. */
 async function findAppMessage(copy: string): Promise<HTMLElement> {
   const message = await within(chat()).findByText(copy);
   const bubble = message.closest<HTMLElement>(".chat-app");

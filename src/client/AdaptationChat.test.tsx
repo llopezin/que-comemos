@@ -124,7 +124,7 @@ describe("the message field", () => {
     expect(counter().classList.contains("over-cap")).toBe(true);
   });
 
-  it("shows the server's too_long where the counter is, keeps the message, and adds nothing to the thread", async () => {
+  it("shows the server's too_long where the counter is, keeps the message, and adds no message to the chat", async () => {
     const { person, ai } = await openTortilla([]);
 
     await sendMessage(person, "a".repeat(501));

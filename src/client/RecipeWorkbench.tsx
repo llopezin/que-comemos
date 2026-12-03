@@ -6,7 +6,7 @@ import { codePointLength } from "../shared/ingredient-list";
 import type { ShownRecipeCard } from "../shared/recipes";
 import type { Api } from "./api";
 import { RecipeCard } from "./RecipeCard";
-import { useAdaptationChat, type AdaptationChat, type ThreadMessage } from "./useAdaptationChat";
+import { useAdaptationChat, type AdaptationChat, type KeyedChatMessage } from "./useAdaptationChat";
 
 export interface RecipeWorkbenchProps {
   api: Api;
@@ -53,7 +53,7 @@ function NotAppliedMessage({
   message,
   onRetry,
 }: {
-  message: Extract<ThreadMessage, { role: "assistant" }>;
+  message: Extract<KeyedChatMessage, { role: "assistant" }>;
   /** Given only on the latest entry. */
   onRetry: (() => void) | undefined;
 }) {
@@ -104,11 +104,11 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
 
   return (
     <section className="chat" aria-label="Adaptar la receta">
-      <div role="log" aria-label="Chat de la receta" className="chat-thread">
-        {chat.thread.map((entry, index) => {
+      <div role="log" aria-label="Chat de la receta" className="chat-messages">
+        {chat.messages.map((entry, index) => {
           // Only the latest entry can be retried: an older Reintentar would re-send a stale turn.
           const retry =
-            index === chat.thread.length - 1
+            index === chat.messages.length - 1
               ? () => {
                   chat.retry(entry.id);
                 }
@@ -165,8 +165,8 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
   );
 }
 
-/** One thread message, always as plain text: line breaks kept, never Markdown or HTML. */
-function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry?: () => void }) {
+/** One chat message, always as plain text: line breaks kept, never Markdown or HTML. */
+function Bubble({ message, onRetry }: { message: KeyedChatMessage; onRetry?: () => void }) {
   switch (message.role) {
     case "person":
       return <div className="chat-bubble chat-person">{message.text}</div>;

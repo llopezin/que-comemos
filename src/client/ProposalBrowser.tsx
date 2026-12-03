@@ -25,11 +25,11 @@ export const NEW_CHAT_WARNING = "Cambiar de receta empieza un chat nuevo.";
 export function ProposalBrowser({ cards, api, allergies }: ProposalBrowserProps) {
   const [open, setOpenIndex] = useState<number>();
   /** Bumped on every choice, so the chat remounts empty. */
-  const [chatSession, setChatSession] = useState(0);
-  const setOpen = (index: number | undefined) => {
+  const [chatKey, setChatKey] = useState(0);
+  const choose = (index: number | undefined) => {
     if (index !== undefined && index === open) return;
     setOpenIndex(index);
-    setChatSession((session) => session + 1);
+    setChatKey((key) => key + 1);
   };
   const idPrefix = useId();
   const tabId = (index: number) => `${idPrefix}-tab-${String(index)}`;
@@ -45,7 +45,7 @@ export function ProposalBrowser({ cards, api, allergies }: ProposalBrowserProps)
               <MiniCard
                 card={card}
                 onOpen={() => {
-                  setOpen(index);
+                  choose(index);
                 }}
               />
             </li>
@@ -62,7 +62,7 @@ export function ProposalBrowser({ cards, api, allergies }: ProposalBrowserProps)
           type="button"
           className="proposal-back"
           onClick={() => {
-            setOpen(undefined);
+            choose(undefined);
           }}
         >
           Ver todas las propuestas
@@ -82,7 +82,7 @@ export function ProposalBrowser({ cards, api, allergies }: ProposalBrowserProps)
               aria-selected={index === open}
               aria-controls={`${idPrefix}-panel`}
               onClick={() => {
-                setOpen(index);
+                choose(index);
               }}
             >
               {card.name}
@@ -91,7 +91,7 @@ export function ProposalBrowser({ cards, api, allergies }: ProposalBrowserProps)
         </div>
       </div>
       <div role="tabpanel" id={`${idPrefix}-panel`} aria-labelledby={tabId(open)}>
-        <RecipeWorkbench key={chatSession} api={api} card={openCard} allergies={allergies} />
+        <RecipeWorkbench key={chatKey} api={api} card={openCard} allergies={allergies} />
       </div>
     </>
   );

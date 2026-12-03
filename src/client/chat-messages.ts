@@ -1,4 +1,4 @@
-// The Adaptation Chat thread as the browser keeps it, and the window it sends
+// The Adaptation Chat messages as the browser keeps them, and the window it sends
 // with each turn (ADR 0004).
 import type { AllergenId } from "../shared/allergens";
 import {
@@ -32,13 +32,13 @@ export type ChatMessage =
   | { role: "app"; text: string; retry?: boolean };
 
 /**
- * The window for the next turn, from the thread before the message being
+ * The window for the next turn, from the messages before the message being
  * sent: the last 6 person and complete assistant entries. Incomplete replies
  * and app messages are left out; assistant text is trimmed to its cap.
  */
-export function buildChatWindow(thread: readonly ChatMessage[]): ChatWindow {
+export function buildChatWindow(messages: readonly ChatMessage[]): ChatWindow {
   const entries: ChatWindowEntry[] = [];
-  for (const message of thread) {
+  for (const message of messages) {
     if (message.role === "person") entries.push({ role: "person", text: message.text });
     if (message.role === "assistant" && message.status === "complete") {
       const text = Array.from(message.text).slice(0, ASSISTANT_TEXT_MAX).join("");

@@ -425,7 +425,7 @@ h2 {
   border-radius: 8px;
 }
 
-.chat-thread {
+.chat-messages {
   display: grid;
   gap: 8px;
   max-height: 60vh;

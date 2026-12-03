@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chatWindowSchema } from "../shared/chat-window";
-import { buildChatWindow, type ChatMessage } from "./chat-thread";
+import { buildChatWindow, type ChatMessage } from "./chat-messages";
 
 const person = (text: string): ChatMessage => ({ role: "person", text });
 const reply = (text: string, status: "complete" | "stopped" | "cut" = "complete"): ChatMessage => ({
@@ -18,12 +18,12 @@ describe("buildChatWindow", () => {
   });
 
   it("keeps only the last 6 entries", () => {
-    const thread = Array.from({ length: 5 }, (_, i) => [
+    const messages = Array.from({ length: 5 }, (_, i) => [
       person(`p${String(i)}`),
       reply(`a${String(i)}`),
     ]).flat();
 
-    expect(buildChatWindow(thread).map((entry) => entry.text)).toEqual([
+    expect(buildChatWindow(messages).map((entry) => entry.text)).toEqual([
       "p2",
       "a2",
       "p3",
@@ -34,36 +34,36 @@ describe("buildChatWindow", () => {
   });
 
   it("leaves out stopped and cut replies, and keeps the person message before them", () => {
-    const thread = [
+    const messages = [
       person("¿Puedo congelarla?"),
       reply("Sí, pue", "stopped"),
       person("¿Y sin horno?"),
       reply("No lleva hor", "cut"),
     ];
 
-    expect(buildChatWindow(thread)).toEqual([
+    expect(buildChatWindow(messages)).toEqual([
       { role: "person", text: "¿Puedo congelarla?" },
       { role: "person", text: "¿Y sin horno?" },
     ]);
   });
 
   it("leaves out a reply still streaming and app messages", () => {
-    const thread: ChatMessage[] = [
+    const messages: ChatMessage[] = [
       person("hola"),
       { role: "app", text: "Claude no ha respondido a esto. Prueba a pedirlo de otra forma." },
       { role: "assistant", text: "Ho", status: "streaming" },
     ];
 
-    expect(buildChatWindow(thread)).toEqual([{ role: "person", text: "hola" }]);
+    expect(buildChatWindow(messages)).toEqual([{ role: "person", text: "hola" }]);
   });
 
   it("carries notApplied on a rejected Adaptation's reply", () => {
-    const thread: ChatMessage[] = [
+    const messages: ChatMessage[] = [
       person("añade cacahuete"),
       { role: "assistant", text: "Te la cambio.", status: "complete", notApplied: "allergen" },
     ];
 
-    expect(buildChatWindow(thread)).toEqual([
+    expect(buildChatWindow(messages)).toEqual([
       { role: "person", text: "añade cacahuete" },
       { role: "assistant", text: "Te la cambio.", notApplied: "allergen" },
     ]);

@@ -6,11 +6,11 @@ import type { AdaptationsValidationError } from "../shared/adaptations";
 import type { Api } from "./api";
 import { diffCards, type CardDiff } from "./card-diff";
 import { failureMessage } from "./chat-failures";
-import { buildChatWindow, type ChatMessage } from "./chat-thread";
+import { buildChatWindow, type ChatMessage } from "./chat-messages";
 import { UsageLimitContext } from "./usage-limit";
 
-/** A thread message with a stable id, for keys and updates. */
-export type ThreadMessage = ChatMessage & { id: number };
+/** A chat message with a stable id, for keys and updates. */
+export type KeyedChatMessage = ChatMessage & { id: number };
 
 export interface AdaptationChat {
   /** The card as it stands now: the original until an Adaptation replaces it. */
@@ -19,7 +19,7 @@ export interface AdaptationChat {
   pending: boolean;
   /** What the last Adaptation changed, highlighted until the next message is sent. */
   highlights: CardDiff | undefined;
-  thread: readonly ThreadMessage[];
+  messages: readonly KeyedChatMessage[];
   /** A reply is streaming: Enviar is «■ Detener». */
   streaming: boolean;
   /** Our usage limit is hit: Enviar is disabled until `resetAt`. */
@@ -42,7 +42,7 @@ export interface AdaptationChat {
 
 /**
  * One Adaptation Chat for one opened Recipe Card. Each turn sends the current
- * card, the latest Allergy Profile and the window built from the thread.
+ * card, the latest Allergy Profile and the window built from the messages.
  * Remount it (a new `key`) to start a new chat from the original card.
  */
 export function useAdaptationChat(
@@ -52,7 +52,7 @@ export function useAdaptationChat(
 ): AdaptationChat {
   const [card, setCard] = useState(original);
   const [draft, setDraft] = useState("");
-  const [thread, setThread] = useState<readonly ThreadMessage[]>([]);
+  const [messages, setMessages] = useState<readonly KeyedChatMessage[]>([]);
   const [rejected, setRejected] = useState<AdaptationChat["rejected"]>();
   const [pending, setPending] = useState(false);
   const [highlights, setHighlights] = useState<CardDiff>();
@@ -73,10 +73,10 @@ export function useAdaptationChat(
   const updateReply = useCallback(
     (
       replyId: number,
-      update: (reply: Extract<ThreadMessage, { role: "assistant" }>) => ThreadMessage,
+      update: (reply: Extract<KeyedChatMessage, { role: "assistant" }>) => KeyedChatMessage,
     ) => {
-      setThread((messages) =>
-        messages.map((message) =>
+      setMessages((prev) =>
+        prev.map((message) =>
           message.id === replyId && message.role === "assistant" ? update(message) : message,
         ),
       );
@@ -85,14 +85,14 @@ export function useAdaptationChat(
   );
 
   /**
-   * Runs one turn. `before` is the thread before the message being answered;
-   * `base` is the thread the reply is appended to; `addedId` is the person
+   * Runs one turn. `before` holds the messages before the message being answered;
+   * `base` holds the messages the reply is appended to; `addedId` is the person
    * message this turn added, if any.
    */
   function run(
     message: string,
-    before: readonly ThreadMessage[],
-    base: readonly ThreadMessage[],
+    before: readonly KeyedChatMessage[],
+    base: readonly KeyedChatMessage[],
     addedId?: number,
   ) {
     const controller = new AbortController();
@@ -101,7 +101,7 @@ export function useAdaptationChat(
     setRejected(undefined);
     setHighlights(undefined);
     setPending(false);
-    setThread([...base, { id: replyId, role: "assistant", text: "", status: "streaming" }]);
+    setMessages([...base, { id: replyId, role: "assistant", text: "", status: "streaming" }]);
     const isCurrent = () => current.current?.controller === controller;
     /** The reply's text so far. */
     let replyText = "";
@@ -112,8 +112,8 @@ export function useAdaptationChat(
     /** The turn ends in an app message; the reply's text, if any, stays as failed. */
     const failWith = (app: Extract<ChatMessage, { role: "app" }>) => {
       const appId = newId();
-      setThread((messages) => [
-        ...messages.flatMap((m): ThreadMessage[] => {
+      setMessages((prev) => [
+        ...prev.flatMap((m): KeyedChatMessage[] => {
           if (m.id !== replyId || m.role !== "assistant") return [m];
           return replyText === "" ? [] : [{ ...m, status: "failed" }];
         }),
@@ -159,7 +159,7 @@ export function useAdaptationChat(
             return;
           case "validation":
             // The turn never happened: take it out, and give the message back.
-            setThread((messages) => messages.filter((m) => m.id !== replyId && m.id !== addedId));
+            setMessages((prev) => prev.filter((m) => m.id !== replyId && m.id !== addedId));
             setRejected({ message, error: outcome.error });
             setDraft(message);
             return;
@@ -168,7 +168,7 @@ export function useAdaptationChat(
             return;
           case "usage_limit":
             // The turn never happened: the amber banner says why.
-            setThread((messages) => messages.filter((m) => m.id !== replyId && m.id !== addedId));
+            setMessages((prev) => prev.filter((m) => m.id !== replyId && m.id !== addedId));
             keepMessage();
             reportChatLimit(outcome.resetAt);
             return;
@@ -194,9 +194,9 @@ export function useAdaptationChat(
 
   function send() {
     if (current.current !== undefined || limited || isBlank(draft)) return;
-    const person: ThreadMessage = { id: newId(), role: "person", text: draft };
+    const person: KeyedChatMessage = { id: newId(), role: "person", text: draft };
     setDraft("");
-    run(draft, thread, [...thread, person], person.id);
+    run(draft, messages, [...messages, person], person.id);
   }
 
   function stop() {
@@ -210,25 +210,25 @@ export function useAdaptationChat(
 
   function retry(replyId: number) {
     if (current.current !== undefined) return;
-    const replyAt = thread.findIndex((message) => message.id === replyId);
-    const personAt = thread.findLastIndex(
+    const replyAt = messages.findIndex((message) => message.id === replyId);
+    const personAt = messages.findLastIndex(
       (message, index) => index < replyAt && message.role === "person",
     );
-    const person = thread[personAt];
+    const person = messages[personAt];
     if (person?.role !== "person" || limited) return;
     // The kept message is being re-sent: it leaves the field.
     if (draft === person.text) setDraft("");
-    run(person.text, thread.slice(0, personAt), thread);
+    run(person.text, messages.slice(0, personAt), messages);
   }
 
   return {
     card,
     pending,
     highlights,
-    thread,
+    messages,
     draft,
     setDraft,
-    streaming: thread.some((m) => m.role === "assistant" && m.status === "streaming"),
+    streaming: messages.some((m) => m.role === "assistant" && m.status === "streaming"),
     limited,
     send,
     stop,

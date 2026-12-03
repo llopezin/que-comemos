@@ -1,7 +1,7 @@
 // The Adaptation Chat's app message for each failed turn (the state → UI
 // table, #8). The card is never touched, and the typed message is kept.
 import type { AdaptationsOutcome } from "./api";
-import type { ChatMessage } from "./chat-thread";
+import type { ChatMessage } from "./chat-messages";
 
 /** The outcomes that end a turn in an app message. */
 export type ChatFailure = Extract<
