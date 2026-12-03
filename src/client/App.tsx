@@ -47,6 +47,8 @@ export function App({ api }: AppProps) {
   }
 
   /** Proponer. The first proposal waits for «¿Tienes alguna alergia?» to be answered or skipped. */
+  const heldOnProfile = proposalHeld && !allergyPromptShown;
+
   function propose() {
     if (isBlank(ingredients)) {
       setEmptyListTried(true);
@@ -77,7 +79,7 @@ export function App({ api }: AppProps) {
   /** Closing the profile after «Sí» saves it: a held proposal goes out with it. */
   function closeProfileDrawer() {
     setProfileDrawerOpen(false);
-    if (proposalHeld && !allergyPromptShown) send();
+    if (heldOnProfile) send();
   }
 
   return (
@@ -129,8 +131,13 @@ export function App({ api }: AppProps) {
           <p className="allergy-note">
             Tu perfil se guarda solo en este navegador. Si borras los datos del sitio, se perderá.
           </p>
-          <button type="button" className="drawer-close" onClick={closeProfileDrawer}>
-            Listo
+          {/* While the first proposal waits on the profile, this is its save: shown at every width. */}
+          <button
+            type="button"
+            className={heldOnProfile ? "drawer-close drawer-close-held" : "drawer-close"}
+            onClick={closeProfileDrawer}
+          >
+            {heldOnProfile ? "Listo, proponer" : "Listo"}
           </button>
         </section>
       </aside>

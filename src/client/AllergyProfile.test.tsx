@@ -162,7 +162,7 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
     expect(prompt()).toBeNull();
   });
 
-  it("holds the first proposal while the Person ticks their profile, and sends it with the profile on «Listo»", async () => {
+  it("holds the first proposal while the Person ticks their profile, and sends it with the profile on «Listo, proponer»", async () => {
     const person = userEvent.setup();
     const ai = createFakeAiClient(success.scripts);
     renderApp({ firstUse: true, deps: { aiClientFactory: () => ai } });
@@ -175,7 +175,7 @@ describe("the first-use «¿Tienes alguna alergia?» prompt", () => {
     await person.click(entry("Gluten"));
 
     expect(ai.calls).toHaveLength(0);
-    await person.click(within(profileSection()).getByRole("button", { name: "Listo" }));
+    await person.click(within(profileSection()).getByRole("button", { name: "Listo, proponer" }));
     await screen.findByRole("list", { name: "Propuestas" });
 
     expect(ai.calls).toMatchObject([{ input: { allergyProfile: ["gluten"] } }]);
