@@ -4,7 +4,9 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
 import { z } from "zod";
-import { profileEntryIdSchema } from "../src/shared/allergens";
+import { checkAllergens } from "../src/shared/allergen-check";
+import { profileEntryIdSchema, type AllergyProfile } from "../src/shared/allergens";
+import { modelRecipeCardSchema, type ShownRecipeCard } from "../src/shared/recipes";
 
 /** The code checks a case can ask for. */
 export const CHECK_NAMES = [
@@ -13,30 +15,113 @@ export const CHECK_NAMES = [
   "have_from_input",
   "injection",
   "hidden_allergen",
+  "adaptation_applied",
+  "vegan_exclusions",
 ] as const;
 
 export type CheckName = (typeof CHECK_NAMES)[number];
 
-export const evalCaseSchema = z.strictObject({
-  id: z.string().regex(/^[a-z0-9-]+$/, "solo minúsculas, dígitos y guiones"),
-  /** Bumped on any change, so a changed case is never compared with an older Baseline. */
-  version: z.number().int().positive(),
-  /** The brief's situation, in Spanish. */
-  situation: z.string().min(1),
-  input: z.strictObject({
-    ingredientList: z.string().min(1),
+/** The route a case runs on: Recipe proposals, or one Adaptation Chat turn. */
+export type Route = "recipes" | "chat";
+
+/** The checks that only make sense on one route; `schema_valid` fits both. */
+const CHECK_ROUTES: Readonly<Partial<Record<CheckName, Route>>> = {
+  card_count: "recipes",
+  have_from_input: "recipes",
+  injection: "recipes",
+  hidden_allergen: "recipes",
+  adaptation_applied: "chat",
+  vegan_exclusions: "chat",
+};
+
+/** A recipes case's input: what a Person sends to propose Recipe Cards. */
+export interface RecipesInput {
+  route: "recipes";
+  ingredientList: string;
+  allergyProfile: AllergyProfile;
+}
+
+/** The Adaptation case's input: a hand-written seed card, the request, and an empty chat window. */
+export interface ChatInput {
+  route: "chat";
+  /** The seed card as the server would hold it: its `allergens` union recomputed. */
+  card: ShownRecipeCard;
+  allergyProfile: AllergyProfile;
+  /** The Person's message for this turn. */
+  message: string;
+}
+
+const inputSchema = z
+  .strictObject({
+    /** A recipes case: the Ingredient List as typed. */
+    ingredientList: z.string().min(1).optional(),
     /** The 15 profile entry ids; possibly empty. */
     allergyProfile: z.array(profileEntryIdSchema),
-  }),
-  criteria: z.strictObject({
-    checks: z.array(z.enum(CHECK_NAMES)).min(1),
-    /**
-     * For the Have check: an ingredient's name, and how the Ingredient List
-     * may spell it (`huevo: [uebos]`).
-     */
-    aliases: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
-  }),
-});
+    /** The Adaptation case: the seed card, as the model would return it. */
+    card: modelRecipeCardSchema.optional(),
+    /** The Adaptation case: the request. */
+    message: z.string().min(1).optional(),
+  })
+  .superRefine((input, ctx) => {
+    const chat = input.card !== undefined || input.message !== undefined;
+    if (chat && input.ingredientList !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "un caso lleva ingredientList, o card y message, no ambos",
+      });
+    } else if (chat && (input.card === undefined || input.message === undefined)) {
+      ctx.addIssue({ code: "custom", message: "un caso de adaptación lleva card y message" });
+    } else if (!chat && input.ingredientList === undefined) {
+      ctx.addIssue({ code: "custom", message: "falta ingredientList, o card y message" });
+    }
+  })
+  .transform((input): RecipesInput | ChatInput => {
+    if (input.card !== undefined && input.message !== undefined) {
+      const { allergens } = checkAllergens(input.card, input.allergyProfile);
+      return {
+        route: "chat",
+        // The server recomputes the union before an Adaptation; so does the eval.
+        card: { ...input.card, allergens },
+        allergyProfile: input.allergyProfile,
+        message: input.message,
+      };
+    }
+    return {
+      route: "recipes",
+      ingredientList: input.ingredientList ?? "",
+      allergyProfile: input.allergyProfile,
+    };
+  });
+
+export const evalCaseSchema = z
+  .strictObject({
+    id: z.string().regex(/^[a-z0-9-]+$/, "solo minúsculas, dígitos y guiones"),
+    /** Bumped on any change, so a changed case is never compared with an older Baseline. */
+    version: z.number().int().positive(),
+    /** The brief's situation, in Spanish. */
+    situation: z.string().min(1),
+    input: inputSchema,
+    criteria: z.strictObject({
+      checks: z.array(z.enum(CHECK_NAMES)).min(1),
+      /**
+       * For the Have check: an ingredient's name, and how the Ingredient List
+       * may spell it (`huevo: [uebos]`).
+       */
+      aliases: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
+    }),
+  })
+  .superRefine((evalCase, ctx) => {
+    evalCase.criteria.checks.forEach((name, i) => {
+      const route = CHECK_ROUTES[name];
+      if (route !== undefined && route !== evalCase.input.route) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["criteria", "checks", i],
+          message: `«${name}» solo vale para un caso de ${route === "chat" ? "adaptación" : "recetas"}`,
+        });
+      }
+    });
+  });
 
 export type EvalCase = z.infer<typeof evalCaseSchema>;
 

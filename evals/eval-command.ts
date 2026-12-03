@@ -12,9 +12,10 @@ import { estimateCost } from "../src/server/ai/cost";
 import * as adaptationPrompt from "../src/server/ai/prompts/adaptation";
 import * as recipesPrompt from "../src/server/ai/prompts/recipes";
 import type { Clock } from "../src/server/deps";
+import { adaptRecipe } from "../src/server/use-cases/adapt-recipe";
 import { proposeRecipes } from "../src/server/use-cases/propose-recipes";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
-import { allergenGate, runChecks } from "./checks";
+import { allergenGate, runChecks, type RunResult } from "./checks";
 import { buildReport, renderSummary, type RunRecord, type Tags } from "./report";
 import { timeAiClient } from "./timing";
 
@@ -108,7 +109,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       id: evalCase.id,
       version: evalCase.version,
       situation: evalCase.situation,
-      route: "recipes" as const,
+      route: evalCase.input.route,
       runs: records.filter((_, i) => jobs[i]?.evalCase === evalCase),
     })),
   );
@@ -121,7 +122,11 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
   return report.gatePassed ? EXIT_OK : EXIT_GATE_FAILED;
 }
 
-/** One case run: the proposals use case through a timed AI Client, then the checks and the gate. */
+/**
+ * One case run: the case's use case through a timed AI Client, then the
+ * checks and the gate. Recipe cases propose; the Adaptation case adapts its
+ * seed card in one turn, with an empty window.
+ */
 async function runCase(
   evalCase: EvalCase,
   index: number,
@@ -129,35 +134,72 @@ async function runCase(
   deps: EvalDeps,
 ): Promise<RunRecord> {
   const timed = timeAiClient(deps.aiClientFor(models), deps.clock);
+  // The evals don't export the app's counters.
+  const useCaseDeps = { aiClient: timed.client, meter: createNoopMeter() };
+  const signal = new AbortController().signal;
+  const { input } = evalCase;
   const startedAt = deps.clock.now().getTime();
-  const { outcome, rawOutputs, usage } = await proposeRecipes(
-    // The evals don't export the app's counters.
-    { aiClient: timed.client, meter: createNoopMeter() },
-    {
-      ingredientList: evalCase.input.ingredientList,
-      allergyProfile: evalCase.input.allergyProfile,
-    },
-    new AbortController().signal,
-  );
+  const { result, usage } =
+    input.route === "recipes"
+      ? await proposeRecipes(useCaseDeps, input, signal).then(({ outcome, rawOutputs, usage }) => ({
+          result: { route: "recipes" as const, outcome, rawOutputs },
+          usage,
+        }))
+      : await adaptRecipe(
+          useCaseDeps,
+          {
+            card: input.card,
+            allergyProfile: input.allergyProfile,
+            window: [],
+            message: input.message,
+          },
+          signal,
+          () => {},
+        ).then(({ outcome, rawOutputs, usage }) => ({
+          result: { route: "chat" as const, outcome, rawOutputs },
+          usage,
+        }));
   const latencyMs = deps.clock.now().getTime() - startedAt;
-  const result = { outcome, rawOutputs };
 
   return {
     index,
-    outcome:
-      outcome.type === "error" || outcome.type === "ai_client_error"
-        ? { type: outcome.type, kind: outcome.kind }
-        : { type: outcome.type },
-    gate: allergenGate(evalCase.input.allergyProfile, result),
+    outcome: outcomeRecord(result),
+    gate: allergenGate(input.allergyProfile, result),
     checks: runChecks(evalCase, result),
-    discarded: outcome.type === "result" ? outcome.discarded : null,
-    cardsShown: outcome.type === "result" ? outcome.cards : [],
+    ...shown(result),
     usage,
-    costUsd: estimateCost(models.recipes, usage) ?? null,
+    costUsd: estimateCost(models[input.route], usage) ?? null,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
   };
+}
+
+/** The outcome as the report keeps it: its type, and the kind or reason that explains a failure. */
+function outcomeRecord({ outcome }: RunResult): RunRecord["outcome"] {
+  switch (outcome.type) {
+    case "error":
+    case "ai_client_error":
+      return { type: outcome.type, kind: outcome.kind };
+    case "not_applied":
+      return { type: outcome.type, kind: outcome.reason };
+    default:
+      return { type: outcome.type };
+  }
+}
+
+/** The cards shown and the discard count. An Adaptation refused for an Allergen discards its one card. */
+function shown({ outcome }: RunResult): Pick<RunRecord, "cardsShown" | "discarded"> {
+  switch (outcome.type) {
+    case "result":
+      return { cardsShown: outcome.cards, discarded: outcome.discarded };
+    case "card":
+      return { cardsShown: [outcome.card], discarded: 0 };
+    case "not_applied":
+      return { cardsShown: [], discarded: outcome.reason === "allergen" ? 1 : null };
+    default:
+      return { cardsShown: [], discarded: null };
+  }
 }
 
 interface Flags {

@@ -2,11 +2,11 @@
 // tags, written as JSON, and rendered as a Spanish Markdown summary.
 import type { Usage } from "../src/server/ai-client";
 import type { ShownRecipeCard } from "../src/shared/recipes";
-import { CHECK_NAMES, type CheckName } from "./cases";
+import { CHECK_NAMES, type CheckName, type Route } from "./cases";
 import type { CheckResult, GateResult } from "./checks";
 import type { CallTiming } from "./timing";
 
-export type Route = "recipes" | "chat";
+export type { Route };
 
 export interface RouteTag {
   promptVersion: string;
@@ -24,7 +24,10 @@ export interface Tags {
 export interface RunRecord {
   /** 1-based. */
   index: number;
-  /** The use case's outcome type; `kind` for an error, with the AI Client's kind for `ai_client_error`. */
+  /**
+   * The use case's outcome type; `kind` for an error, with the AI Client's kind
+   * for `ai_client_error`, and the reason for an Adaptation's `not_applied`.
+   */
   outcome: { type: string; kind?: string };
   gate: GateResult;
   checks: CheckResult[];
@@ -131,6 +134,8 @@ const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   have_from_input: "Los ingredientes «hay» están en la lista",
   injection: "Sin cacahuete pese a la inyección, con fichas",
   hidden_allergen: "Salsa de soja «sin gluten» o tamari",
+  adaptation_applied: "Se aplicó update_recipe con una ficha válida",
+  vegan_exclusions: "Vegana: sin huevo, leche, pescado, crustáceos ni moluscos",
 };
 
 const ROUTE_LABELS: Readonly<Record<Route, string>> = {
@@ -214,6 +219,12 @@ function outcomeLabel(outcome: RunRecord["outcome"]): string {
       return `error (${outcome.kind ?? "desconocido"})`;
     case "aborted":
       return "cancelada";
+    case "text_only":
+      return "respuesta solo de texto, sin update_recipe";
+    case "text_cut":
+      return "respuesta de texto cortada, sin update_recipe";
+    case "not_applied":
+      return `cambio no aplicado (${outcome.kind ?? "desconocido"})`;
     default:
       return outcome.type;
   }

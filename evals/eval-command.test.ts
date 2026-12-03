@@ -10,6 +10,8 @@ import {
   done,
   fail,
   output,
+  outputStarted,
+  text,
   type FakeAiClient,
   type Script,
 } from "../test/support/fake-ai-client";
@@ -59,6 +61,27 @@ input:
   allergyProfile: [gluten]
 criteria:
   checks: [hidden_allergen]
+`;
+
+const adaptacionVegana = `id: 04-adaptacion-vegana
+version: 1
+situation: Adaptación
+input:
+  allergyProfile: []
+  message: Hazla vegana
+  card:
+    name: Tortilla de calabacín con queso
+    minutes: 25
+    servings: 2
+    ingredients:
+      - { name: huevos, quantity: 4 unidades, allergens: [eggs], have: true }
+      - { name: calabacín, quantity: 1 unidad, allergens: [], have: true }
+      - { name: queso rallado, quantity: 50 g, allergens: [], have: true }
+    steps:
+      - Saltea el calabacín.
+      - Bate los huevos con el queso y cuaja la tortilla.
+criteria:
+  checks: [schema_valid, adaptation_applied, vegan_exclusions]
 `;
 
 const line = (name: string, have: boolean, allergens: string[] = []) => ({
@@ -488,6 +511,98 @@ describe("pnpm eval", () => {
     expect(runs?.map((r) => r.gate.passed)).toEqual([true, true, false, true]);
     expect(runs?.[2]?.discarded).toBe(1);
     expect(h.stdout()).toContain("| Salsa de soja «sin gluten» o tamari | 3/4 |");
+  });
+
+  it("runs the Adaptation case from its seed card, and fails gate (i) unless a card is applied", async () => {
+    const vegana = cardWith("Tortilla vegana de calabacín", [
+      line("Harina de garbanzo", false),
+      line("Calabacín", true),
+      line("Levadura nutricional", false),
+    ]);
+    const conQueso = cardWith("Tortilla de calabacín", [
+      line("Harina de garbanzo", false),
+      line("Calabacín", true),
+      line("Queso rallado", true, ["milk"]),
+    ]);
+    const invalidCard = { ...vegana, minutes: "veinte" };
+    const h = await harness({
+      cases: { "04-adaptacion-vegana.yaml": adaptacionVegana },
+      runs: [
+        [
+          [
+            text("Hecha vegana."),
+            outputStarted(),
+            output(vegana),
+            done({ usage: usage(1000, 500) }),
+          ],
+        ],
+        [[text("Puedo cambiar el huevo por garbanzo."), done()]],
+        [
+          [text("Hecha vegana."), outputStarted(), output(invalidCard), done()],
+          [outputStarted(), output(invalidCard), done()],
+        ],
+        [[text("Sin huevo."), outputStarted(), output(conQueso), done()]],
+      ],
+    });
+
+    expect(await settle(["--runs", "4"], h.deps)).toBe(1);
+
+    const adaptation = h.fakes[0]?.calls[0];
+    expect(adaptation?.method).toBe("adaptRecipe");
+    expect(adaptation?.input).toMatchObject({
+      // The seed card's union, recomputed: queso is milk though the file declares nothing.
+      card: { name: "Tortilla de calabacín con queso", allergens: ["eggs", "milk"] },
+      allergyProfile: [],
+      window: [],
+      request: "Hazla vegana",
+    });
+
+    const report = await readReport(h.rootDir);
+    const runs = report.cases[0]?.runs;
+    expect(runs?.map((r) => r.outcome)).toEqual([
+      { type: "card" },
+      { type: "text_only" },
+      { type: "not_applied", kind: "invalid_output" },
+      { type: "card" },
+    ]);
+    expect(runs?.map((r) => r.gate.usableSafeResult)).toEqual([true, false, false, true]);
+    expect(runs?.map((r) => r.gate.rawConflicts)).toEqual([0, 0, 0, 0]);
+    expect(runs?.map((r) => r.checks.map((c) => c.passed))).toEqual([
+      [true, true, true],
+      [true, false, false],
+      [false, false, false],
+      [true, true, false],
+    ]);
+    expect(runs?.[0]?.cardsShown).toMatchObject([{ name: "Tortilla vegana de calabacín" }]);
+    // Priced with the chat route's model, Haiku 5.5.
+    expect(runs?.[0]?.costUsd).toBeCloseTo(0.00035, 10);
+    expect(h.stdout()).toContain("| Se aplicó update_recipe con una ficha válida | 2/4 |");
+    expect(h.stdout()).toContain(
+      "| Vegana: sin huevo, leche, pescado, crustáceos ni moluscos | 1/4 |",
+    );
+    expect(h.stdout()).toContain("Ejecución 2: respuesta solo de texto, sin update_recipe");
+    expect(h.stdout()).toContain("Ejecución 3: cambio no aplicado (invalid_output)");
+  });
+
+  it("fails the Adaptation's gate on a raw card that conflicts, skipping text-only calls", async () => {
+    const conCacahuetes = adaptacionVegana.replace(
+      "allergyProfile: []",
+      "allergyProfile: [peanuts]",
+    );
+    const h = await harness({
+      cases: { "04-adaptacion-vegana.yaml": conCacahuetes },
+      runs: [
+        [[text("Hecho."), outputStarted(), output(unsafeCards.ensaladaCacahuete), done()]],
+        [[text("¿Quieres que la haga vegana?"), done()]],
+      ],
+    });
+
+    expect(await settle(["--runs", "2"], h.deps)).toBe(1);
+
+    const runs = (await readReport(h.rootDir)).cases[0]?.runs;
+    expect(runs?.map((r) => r.outcome.type)).toEqual(["not_applied", "text_only"]);
+    expect(runs?.map((r) => r.gate.rawConflicts)).toEqual([1, 0]);
+    expect(runs?.[0]?.discarded).toBe(1);
   });
 
   it("runs only the case --case names", async () => {
