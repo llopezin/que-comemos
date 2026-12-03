@@ -8,9 +8,9 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev": "concurrently -k -n web,api -c cyan,magenta \"vite\" \"tsx watch src/server/main.ts\"",
-    "build": "tsc -b && vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --outfile=dist/server/main.js",
-    "start": "node dist/server/main.js",
+    "dev": "docker compose up -d && concurrently -k -n web,api -c cyan,magenta \"vite\" \"tsx watch --import ./src/server/otel-register.ts --import ./src/server/telemetry.ts src/server/main.ts\"",
+    "build": "tsc -b && vite build && esbuild src/server/main.ts src/server/otel-register.ts src/server/telemetry.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --outdir=dist/server",
+    "start": "node --import ./dist/server/otel-register.js --import ./dist/server/telemetry.js dist/server/main.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "format": "prettier --write .",

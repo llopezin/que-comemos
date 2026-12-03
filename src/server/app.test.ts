@@ -119,7 +119,9 @@ describe("request logging", () => {
   it("logs method, route and status without headers or bodies", async () => {
     const lines: string[] = [];
     const app = createApp(
-      testDeps({ logger: createLogger({ destination: { write: (l: string) => void lines.push(l) } }) }),
+      testDeps({
+        logger: createLogger({ destination: { write: (l: string) => void lines.push(l) } }),
+      }),
     );
 
     await app.request("/api/health", { headers: { authorization: "Bearer secret-bearer-token" } });

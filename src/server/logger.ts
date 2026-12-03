@@ -8,7 +8,13 @@ export interface LoggerOptions {
   level?: string;
 }
 
-const SECRET_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "cookie", "set-cookie"];
+const SECRET_HEADERS = [
+  "authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "cookie",
+  "set-cookie",
+];
 
 // Paths pino censors before a line is written. Request and response bodies are
 // never logged at all (ADR 0003), so they need no entry here.

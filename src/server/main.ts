@@ -1,23 +1,27 @@
 // The only place the app is wired with real dependencies.
+// Telemetry is started earlier by the ./otel-register and ./telemetry preloads.
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
-import { createApp, type Logger } from "./app";
+import { createApp } from "./app";
 import { loadConfig } from "./config";
+import { loadDotEnv } from "./env";
+import { createLogger } from "./logger";
 
 loadDotEnv();
 
 // The server bundle defines NODE_ENV as "production" at build time, so
 // `node dist/server/main.js` always serves the built client.
 const config = loadConfig({ ...process.env, NODE_ENV: process.env.NODE_ENV });
-const logger = createConsoleLogger();
+const logger = createLogger();
 
 const app = createApp({
   config,
   clock: { now: () => new Date() },
   random: Math.random,
   logger,
+  fetch: globalThis.fetch,
 });
 
 const server = new Hono();
@@ -36,19 +40,3 @@ if (config.environment === "production") {
 serve({ fetch: server.fetch, port: config.port }, (info) => {
   logger.info({ port: info.port, environment: config.environment }, "server listening");
 });
-
-function loadDotEnv() {
-  try {
-    process.loadEnvFile();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-}
-
-/** Placeholder JSON-lines logger until pino lands. */
-function createConsoleLogger(): Logger {
-  const write = (level: string) => (obj: object, msg?: string) => {
-    process.stdout.write(`${JSON.stringify({ level, time: Date.now(), ...obj, msg })}\n`);
-  };
-  return { info: write("info"), warn: write("warn"), error: write("error") };
-}
