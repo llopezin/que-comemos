@@ -18,7 +18,8 @@ function appInstruments(): Instrument[] {
   const files = readdirSync(join(root, "src"), { recursive: true, encoding: "utf8" }).filter(
     (file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file),
   );
-  const pattern = /create(Counter|Histogram)\(\s*"([^"]+)"\s*,\s*\{([\s\S]*?)\}/g;
+  // The options object runs to the `})` that closes the call: units like `{token}` hold braces.
+  const pattern = /create(Counter|Histogram)\(\s*"([^"]+)"\s*,\s*\{([\s\S]*?)\}\s*,?\s*\)/g;
   return files.flatMap((file) =>
     [...readFileSync(join(root, "src", file), "utf8").matchAll(pattern)].map((m) => ({
       kind: m[1] as Instrument["kind"],

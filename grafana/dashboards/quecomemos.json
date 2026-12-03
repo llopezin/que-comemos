@@ -224,7 +224,8 @@
           "refId": "A",
           "interval": "1d"
         }
-      ]
+      ],
+      "timeFrom": "7d"
     },
     {
       "id": 5,
