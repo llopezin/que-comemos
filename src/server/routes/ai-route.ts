@@ -1,5 +1,6 @@
 // The pieces the AI routes share: the body, the IP floor and the Usage Limit
 // (429), the AI Client (503), and what the Person is told about each AI Client failure.
+import { trace } from "@opentelemetry/api";
 import type { Context } from "hono";
 import type { AiUnavailableError, UsageLimitError } from "../../shared/proposals";
 import type { AiClient, AiClientErrorKind, Usage } from "../ai-client";
@@ -10,6 +11,11 @@ import type { RouteLimits } from "../limiter";
 import { personIdOf } from "../person-cookie";
 
 export const METER_NAME = "quecomemos-api";
+
+/** On the request span: `allowed`, `ip` or `person`. Never the Person id (ADR 0003). */
+const USAGE_LIMIT_RESULT = "app.usage_limit.result";
+/** On the request span, once charged: the estimated USD charged to the Person. */
+const USAGE_LIMIT_COST_USD = "app.usage_limit.cost_usd";
 
 /** The parsed JSON body, or `undefined` when it isn't JSON. */
 export async function readJson(c: Context): Promise<unknown> {
@@ -58,13 +64,24 @@ export function openAiCall(
   { ipFloor, usageLimit }: RouteLimits,
   model: string,
 ): OpenedAiCall | { ok: false; response: Response } {
+  // The request span, held here: the charge may run after the client has gone.
+  const span = trace.getActiveSpan();
   const floor = ipFloor.take(deps.clientIp(c));
-  if (!floor.allowed) return { ok: false, response: limited(c, "ip", floor.resetAt) };
+  if (!floor.allowed) {
+    span?.setAttribute(USAGE_LIMIT_RESULT, "ip");
+    return { ok: false, response: limited(c, "ip", floor.resetAt) };
+  }
   const personId = personIdOf(c);
   const budget = usageLimit.check(personId);
-  if (!budget.allowed) return { ok: false, response: limited(c, "person", budget.resetAt) };
+  if (!budget.allowed) {
+    span?.setAttribute(USAGE_LIMIT_RESULT, "person");
+    return { ok: false, response: limited(c, "person", budget.resetAt) };
+  }
+  span?.setAttribute(USAGE_LIMIT_RESULT, "allowed");
   const charge = (usage: Usage) => {
-    usageLimit.charge(personId, costOf(deps, model, usage));
+    const costUsd = costOf(deps, model, usage);
+    usageLimit.charge(personId, costUsd);
+    span?.setAttribute(USAGE_LIMIT_COST_USD, costUsd);
   };
   try {
     return { ok: true, aiClient: deps.aiClientFactory(), charge };

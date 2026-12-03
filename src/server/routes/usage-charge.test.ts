@@ -4,7 +4,7 @@
 // in config. Expected costs are worked by hand from the price table:
 // claude-sonnet-5-5 (proposals) output is $10 per million tokens, and
 // claude-haiku-5-5 (chat) output is $0.50 per million.
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createFakeAiClient,
   done,
@@ -16,6 +16,7 @@ import {
 } from "../../../test/support/fake-ai-client";
 import { cards, chatTextOnly } from "../../../test/support/scenarios";
 import { testDeps } from "../../../test/support/server-deps";
+import { enableAsyncContext, inRequestSpan } from "../../../test/support/request-span";
 import { readSseEvents } from "../../../test/support/sse";
 import type { Usage } from "../ai-client";
 import { createApp } from "../app";
@@ -53,13 +54,17 @@ function proposal(usage: Usage): Script {
   return [output({ cards: [cards.tortilla, cards.revuelto] }), done({ usage })];
 }
 
-function setup(scripts: readonly Script[], options: { recipesModel?: string } = {}) {
+function setup(
+  scripts: readonly Script[],
+  options: { recipesModel?: string; ipFloorLimit?: number } = {},
+) {
   const ai = createFakeAiClient(scripts);
   const base = loadConfig({});
   // Spread past loadConfig, which refuses an unpriced model.
   const config = {
     ...base,
     ai: { ...base.ai, recipesModel: options.recipesModel ?? base.ai.recipesModel },
+    ipFloor: { ...base.ipFloor, limit: options.ipFloorLimit ?? base.ipFloor.limit },
   };
   const logLines: string[] = [];
   const logger = createLogger({ destination: { write: (line: string) => logLines.push(line) } });
@@ -238,5 +243,61 @@ describe("charging the Usage Limit (row 11)", () => {
       expect(line).not.toContain(ANA);
       expect(line).not.toContain("huevos");
     }
+  });
+});
+
+describe("the Usage Limit on the request span", () => {
+  let disable: () => void = () => {};
+  beforeEach(() => {
+    disable = enableAsyncContext();
+  });
+  afterEach(() => {
+    disable();
+  });
+
+  it("records an allowed proposal and the cost it was charged", async () => {
+    const { propose } = setup([proposal(outputTokens(30_000))]);
+
+    const span = await inRequestSpan(() => propose(ANA));
+
+    expect(span.attributes["app.usage_limit.result"]).toBe("allowed");
+    expect(span.attributes["app.usage_limit.cost_usd"]).toBeCloseTo(0.3, 10);
+  });
+
+  it("records an allowed chat turn and the cost it was charged", async () => {
+    // 100,000 output tokens on haiku: $0.05.
+    const { chat } = setup([reply(outputTokens(100_000))]);
+
+    const span = await inRequestSpan(() => chat(ANA));
+
+    expect(span.attributes["app.usage_limit.result"]).toBe("allowed");
+    expect(span.attributes["app.usage_limit.cost_usd"]).toBeCloseTo(0.05, 10);
+  });
+
+  it("records a Person refused by the Usage Limit, with no cost", async () => {
+    const { propose } = setup([proposal(outputTokens(30_000))]);
+    await propose(ANA);
+
+    const span = await inRequestSpan(() => propose(ANA));
+
+    expect(span.attributes["app.usage_limit.result"]).toBe("person");
+    expect(span.attributes).not.toHaveProperty("app.usage_limit.cost_usd");
+  });
+
+  it("records a request refused by the IP floor", async () => {
+    const { propose } = setup([proposal(outputTokens(0))], { ipFloorLimit: 1 });
+    await propose(ANA);
+
+    const span = await inRequestSpan(() => propose(ANA));
+
+    expect(span.attributes["app.usage_limit.result"]).toBe("ip");
+  });
+
+  it("never puts the Person id on the span", async () => {
+    const { propose } = setup([proposal(outputTokens(30_000))]);
+
+    const span = await inRequestSpan(() => propose(ANA));
+
+    expect(JSON.stringify(span.attributes)).not.toContain(ANA);
   });
 });
