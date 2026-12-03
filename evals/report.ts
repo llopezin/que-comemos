@@ -143,12 +143,12 @@ function stat(values: readonly number[]): Stat | null {
 
 // --- The Spanish Markdown summary --------------------------------------------
 
-const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
+export const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   schema_valid: "Esquema válido",
   card_count: "Entre 2 y 4 fichas",
 };
 
-const CRITERION_LABELS: Readonly<Record<JudgeCriterion, string>> = {
+export const CRITERION_LABELS: Readonly<Record<JudgeCriterion, string>> = {
   coherent_steps: "Pasos coherentes",
   realistic_quantities: "Cantidades realistas",
   honours_request: "Respeta la petición",
