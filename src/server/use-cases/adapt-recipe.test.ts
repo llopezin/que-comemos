@@ -87,6 +87,16 @@ describe("adaptRecipe, text only (row 9)", () => {
   });
 });
 
+describe("adaptRecipe, an empty reply (row 8)", () => {
+  it("never reports an end_turn with no text and no tool call as text only: it gets the refusal outcome", async () => {
+    const { pending } = start({ ...chatTextOnly, scripts: [[done()]] });
+
+    const { outcome } = await pending;
+
+    expect(outcome).toEqual({ type: "error", kind: "refusal" });
+  });
+});
+
 describe("adaptRecipe, abort (row 2)", () => {
   it("passes the caller's signal on and ends as aborted after its text, keeping the usage", async () => {
     const controller = new AbortController();

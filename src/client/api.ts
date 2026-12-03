@@ -55,7 +55,7 @@ export type ProposalsOutcome =
 export type AdaptationLiveEvent = { type: "text"; delta: string } | { type: "card_pending" };
 
 /** Everything a chat turn can end in. Never thrown: every case is a value. */
-export type AdaptationOutcome =
+export type AdaptationsOutcome =
   /** A new card came before `done`. */
   | { type: "card"; card: ShownRecipeCard }
   /** The Adaptation was refused before `done`; the card stays. */
@@ -87,7 +87,7 @@ export interface Api {
     input: AdaptationsRequest,
     signal: AbortSignal,
     onEvent: (event: AdaptationLiveEvent) => void,
-  ): Promise<AdaptationOutcome>;
+  ): Promise<AdaptationsOutcome>;
 }
 
 /** The browser's tracer. A no-op until `initTelemetry()` registers a provider. */
@@ -156,7 +156,7 @@ export function createApi(fetch: Fetch = browserFetch, tracer: Tracer = webTrace
 }
 
 /** Chat outcomes that aren't failures of the call. */
-const SETTLED_ADAPTATIONS: ReadonlySet<AdaptationOutcome["type"]> = new Set([
+const SETTLED_ADAPTATIONS: ReadonlySet<AdaptationsOutcome["type"]> = new Set([
   "card",
   "not_applied",
   "done_text",
@@ -167,7 +167,7 @@ async function readAdaptation(
   pending: Promise<Response>,
   signal: AbortSignal,
   onEvent: (event: AdaptationLiveEvent) => void,
-): Promise<AdaptationOutcome> {
+): Promise<AdaptationsOutcome> {
   let response: Response;
   try {
     response = await pending;
@@ -190,7 +190,7 @@ async function readAdaptation(
   if (response.status !== 200 || response.body === null) return { type: "cut" };
 
   /** A `card` or `not_applied` event, which `done` then settles. */
-  let result: AdaptationOutcome = { type: "done_text" };
+  let result: AdaptationsOutcome = { type: "done_text" };
   try {
     for await (const frame of readSseFrames(response.body)) {
       if (signal.aborted) break;
