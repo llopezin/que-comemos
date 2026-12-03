@@ -1,13 +1,16 @@
 // The Usage Limit in the UI (matrix row 10): our 429 keeps its scope all the
 // way to the amber banner. Each test runs the real in-process app, whose
 // daily budget is spent or set to nothing.
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
+import { createFakeAiClient, fail, text, type Script } from "../../test/support/fake-ai-client";
+import { success } from "../../test/support/scenarios";
+import type { Usage } from "../server/ai-client";
 import { renderApp, type RenderAppOptions } from "../../test/support/render-app";
 import { loadConfig } from "../server/config";
 import type { AppDeps } from "../server/deps";
+import { ADAPTATIONS_PATH } from "../shared/adaptations";
 import { PROPOSALS_PATH } from "../shared/proposals";
 
 const PERSON_COPY = "Has llegado al límite de uso de hoy. Vuelve a partir de las 00:00.";
@@ -19,6 +22,17 @@ const T0 = new Date("2026-01-15T11:00:00Z");
 const NEXT_MIDNIGHT = new Date("2026-01-15T23:00:00Z");
 
 type Person = ReturnType<typeof userEvent.setup>;
+
+/**
+ * A chat call that spends the day: 500,000 output tokens on claude-haiku-5-5
+ * at $0.50 per million is $0.25, the default cap.
+ */
+const SPENDS_THE_DAY: Usage = {
+  inputTokens: 0,
+  outputTokens: 500_000,
+  cacheReadInputTokens: 0,
+  cacheCreationInputTokens: 0,
+};
 
 /** The in-process app on the test's clock, with a daily budget of `dailyUsd`. */
 function renderWithBudget(
@@ -38,6 +52,23 @@ function renderWithBudget(
 
 const list = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Lo que tienes" });
 const proponer = () => screen.getByRole<HTMLButtonElement>("button", { name: "Proponer" });
+const messageField = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Tu mensaje" });
+const enviar = () => screen.getByRole<HTMLButtonElement>("button", { name: "Enviar" });
+const chat = () => screen.getByRole("log", { name: "Chat de la receta" });
+
+/** Proposes from the success scenario's list and opens the Tortilla card. */
+async function openTortilla() {
+  await person.type(list(), success.ingredients);
+  await person.click(proponer());
+  await screen.findByRole("list", { name: "Propuestas" });
+  await person.click(screen.getByRole("button", { name: "Tortilla de patatas" }));
+}
+
+async function sendMessage(message: string) {
+  await person.click(messageField());
+  await person.paste(message);
+  await person.click(enviar());
+}
 
 let person: Person;
 
@@ -81,5 +112,36 @@ describe("a Person at their Usage Limit", () => {
     expect(proponer().disabled).toBe(false);
     expect(screen.queryByText(PERSON_COPY)).toBeNull();
     expect(proposalPosts()).toHaveLength(1);
+  });
+
+  it("on a chat turn: the banner, Enviar and Reintentar disabled, the draft kept", async () => {
+    // The first turn is cut after some text and spends the day; the second is refused.
+    const { requests } = renderWithBudget(0.25, [
+      ...success.scripts,
+      [text("Sí, pue"), fail("stream_interrupted", { usage: SPENDS_THE_DAY })],
+    ]);
+    const chatPosts = () => requests.filter((r) => r.path === ADAPTATIONS_PATH);
+    await openTortilla();
+    await sendMessage("¿Puedo congelarla?");
+    await within(chat()).findByText("Sí, pue");
+
+    await person.clear(messageField());
+    await sendMessage("¿Lleva horno?");
+
+    await screen.findByText(PERSON_COPY);
+    expect(enviar().disabled).toBe(true);
+    expect(proponer().disabled).toBe(true);
+    const reintentar = within(chat()).getByRole<HTMLButtonElement>("button", {
+      name: "Reintentar",
+    });
+    expect(reintentar.disabled).toBe(true);
+    expect(messageField().value).toBe("¿Lleva horno?");
+    expect(chatPosts()).toHaveLength(2);
+
+    advanceTo(NEXT_MIDNIGHT);
+
+    expect(enviar().disabled).toBe(false);
+    expect(reintentar.disabled).toBe(false);
+    expect(screen.queryByText(PERSON_COPY)).toBeNull();
   });
 });
