@@ -3,7 +3,8 @@
 // its own scenario below the success one.
 import type { AllergyProfile } from "../../src/shared/allergens";
 import type { ModelOutput, ModelRecipeCard } from "../../src/shared/recipes";
-import { done, hangUntilAbort, output, type Script } from "./fake-ai-client";
+import type { AiClientErrorKind } from "../../src/server/ai-client";
+import { done, fail, hangUntilAbort, output, type Script } from "./fake-ai-client";
 
 // --- Fixture profiles ------------------------------------------------------
 
@@ -95,3 +96,60 @@ export const hangs = {
   allergies: profiles.none,
   scripts: [[hangUntilAbort()]],
 } satisfies ProposalsScenario;
+
+// --- Failure scenarios (rows 3, 4, 6 and 8) ----------------------------------
+
+/** One card where 2–4 are required, with a non-numeric time: fails validation. */
+const invalidOutput = { cards: [{ ...cards.tortilla, minutes: "treinta" }] };
+
+/** Row 6: invalid output, then a valid one after the correction. */
+export const invalidThenValid = {
+  ingredients: success.ingredients,
+  allergies: profiles.none,
+  scripts: [
+    [output(invalidOutput), done()],
+    [output({ cards: [cards.tortilla, cards.revuelto] } satisfies ModelOutput), done()],
+  ],
+} satisfies ProposalsScenario;
+
+/** Row 6: invalid output twice in a row. */
+export const invalidTwice = {
+  ingredients: success.ingredients,
+  allergies: profiles.none,
+  scripts: [
+    [output(invalidOutput), done()],
+    [output(invalidOutput), done()],
+  ],
+} satisfies ProposalsScenario;
+
+/** Row 8: Claude refuses. No retry. */
+export const refusal = {
+  ingredients: success.ingredients,
+  allergies: profiles.none,
+  scripts: [[output(null), done({ stopReason: "refusal" })]],
+} satisfies ProposalsScenario;
+
+/** Row 8: the output is cut off at `max_tokens`. No retry. */
+export const maxTokens = {
+  ingredients: success.ingredients,
+  allergies: profiles.none,
+  scripts: [[output('{"cards": [{"name": "Tortil'), done({ stopReason: "max_tokens" })]],
+} satisfies ProposalsScenario;
+
+/** Row 8: an empty answer with `end_turn`, then a valid one after the correction. */
+export const emptyThenValid = {
+  ingredients: success.ingredients,
+  allergies: profiles.none,
+  scripts: [
+    [output(null), done()],
+    [output({ cards: [cards.tortilla, cards.revuelto] } satisfies ModelOutput), done()],
+  ],
+} satisfies ProposalsScenario;
+
+/** Rows 3 and 4: the AI Client's retries are exhausted, or it timed out. */
+export const aiClientFailure = (kind: AiClientErrorKind) =>
+  ({
+    ingredients: success.ingredients,
+    allergies: profiles.none,
+    scripts: [[fail(kind, { attempts: 3 })]],
+  }) satisfies ProposalsScenario;

@@ -68,6 +68,20 @@ h2 {
   font-size: 14px;
 }
 
+.banner-red {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+
+.banner-red p {
+  margin: 0;
+}
+
 .banner-amber {
   border: 1px solid #f59e0b;
   background: #fffbeb;

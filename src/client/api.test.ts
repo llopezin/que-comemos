@@ -72,6 +72,36 @@ describe("proposeRecipes", () => {
     });
   });
 
+  it("returns unavailable on the server's 503", async () => {
+    const api = createApi(() =>
+      Promise.resolve(Response.json({ error: "ai_unavailable" }, { status: 503 })),
+    );
+
+    expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
+      type: "unavailable",
+    });
+  });
+
+  it("returns network when the request never reaches the server", async () => {
+    const api = createApi(() => Promise.reject(new TypeError("fetch failed")));
+
+    expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
+      type: "network",
+    });
+  });
+
+  it.each([
+    ["the stream closes with no terminal event", () => sseResponse([": keep-alive\n\n"])],
+    ["the server fails without SSE", () => new Response("Internal Server Error", { status: 500 })],
+    ["a 503 that isn't ours", () => new Response("Service Unavailable", { status: 503 })],
+  ])("returns cut when %s", async (_case, response) => {
+    const api = createApi(() => Promise.resolve(response()));
+
+    expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
+      type: "cut",
+    });
+  });
+
   it("returns our 429 as usage_limit with resetAt, and never retries it", async () => {
     let calls = 0;
     const body = { error: "usage_limit", scope: "ip", resetAt: "2026-01-01T00:00:20.000Z" };

@@ -4,7 +4,15 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { allergyProfileSchema } from "../../shared/allergens";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../../shared/ingredient-list";
-import type { ProposalsEvent, UsageLimitError, ValidationError } from "../../shared/proposals";
+import type {
+  AiUnavailableError,
+  ProposalsErrorKind,
+  ProposalsEvent,
+  UsageLimitError,
+  ValidationError,
+} from "../../shared/proposals";
+import type { AiClient, AiClientErrorKind } from "../ai-client";
+import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
 import { createTokenBucketLimiter } from "../limiter";
 import {
@@ -36,7 +44,13 @@ export function proposalsRoute(deps: AppDeps) {
     }
 
     // 3. Build the AI Client (503 on MissingApiKeyError), before any stream.
-    const aiClient = deps.aiClientFactory();
+    let aiClient: AiClient;
+    try {
+      aiClient = deps.aiClientFactory();
+    } catch (error) {
+      if (!(error instanceof MissingApiKeyError)) throw error;
+      return c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503);
+    }
 
     // 4. Stream. The request's signal aborts the use case and the AI call.
     const signal = c.req.raw.signal;
@@ -44,6 +58,7 @@ export function proposalsRoute(deps: AppDeps) {
     return streamSSE(c, async (stream) => {
       const { outcome } = await proposeRecipes({ aiClient, meter }, validated.request, signal);
       const terminal = toEvent(outcome);
+      // No event on an abort: the client is gone.
       if (terminal === undefined) return;
       await stream.writeSSE({ event: terminal.event, data: JSON.stringify(terminal.data) });
     });
@@ -51,6 +66,17 @@ export function proposalsRoute(deps: AppDeps) {
 
   return route;
 }
+
+/** What the Person is told about each AI Client failure. Aborts have no event. */
+const ERROR_KINDS: Record<Exclude<AiClientErrorKind, "aborted">, ProposalsErrorKind> = {
+  rate_limited: "overloaded",
+  overloaded: "overloaded",
+  server_error: "overloaded",
+  rejected_request: "overloaded",
+  stream_interrupted: "overloaded",
+  timeout: "timeout",
+  stalled: "timeout",
+};
 
 /** The terminal event, or `undefined` for an aborted call: the client is gone. */
 function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
@@ -61,6 +87,8 @@ function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
       return { event: "no_safe_recipes", data: {} };
     case "error":
       return { event: "error", data: { kind: outcome.kind } };
+    case "ai_client_error":
+      return { event: "error", data: { kind: ERROR_KINDS[outcome.kind] } };
     case "aborted":
       return undefined;
   }

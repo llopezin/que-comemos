@@ -138,6 +138,7 @@ export function App({ api }: AppProps) {
           onStop={() => {
             proposals.stop();
           }}
+          onRetry={propose}
         />
       </main>
     </div>
