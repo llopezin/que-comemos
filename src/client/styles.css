@@ -61,6 +61,19 @@ h2 {
   color: #7f1d1d;
 }
 
+.banner {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.banner-amber {
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #78350f;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -112,6 +125,11 @@ h2 {
   color: #fff;
   background: #9a3412;
   cursor: pointer;
+}
+
+.ingredient-list button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* Proposals */
