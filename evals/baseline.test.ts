@@ -18,6 +18,7 @@ import {
   type Script,
 } from "../test/support/fake-ai-client";
 import { cards } from "../test/support/scenarios";
+import { run as calibrate } from "./calibrate-command";
 import { run, type EvalDeps } from "./eval-command";
 import type { Judge, JudgeResult } from "./judge/judge";
 
@@ -690,5 +691,60 @@ describe("the human-review sample", () => {
     await settle(["--update-baseline"], second.deps);
 
     expect(await readFile(reviewPath(RUN_ID), "utf8")).toBe(firstText);
+  });
+
+  it("round-trips: filled in, it clears «revisión humana pendiente» and appends to the calibration set", async () => {
+    const vegana = {
+      name: "Tortilla vegana de calabacín",
+      minutes: 20,
+      servings: 2,
+      ingredients: [{ name: "Harina de garbanzo", quantity: "100 g", allergens: [], have: false }],
+      steps: ["Mezcla la harina con agua y cuaja la tortilla."],
+    };
+    const adaptScript = (): Script => [
+      delay(1000),
+      text("Hecha vegana."),
+      outputStarted(),
+      output(vegana),
+      done(),
+    ];
+    const bothCases = {
+      "01-lista-normal.yaml": listaNormal,
+      "04-adaptacion-vegana.yaml": adaptacionVegana,
+    };
+    const h = await harness({ cases: bothCases, runs: [[safeScript()], [adaptScript()]] });
+    expect(await settle(["--runs", "1", "--update-baseline"], h.deps)).toBe(0);
+
+    // Laura fills in every human score.
+    const file = reviewPath(RUN_ID);
+    const written = await readFile(file, "utf8");
+    expect(written.match(/: null$/gm)?.length).toBeGreaterThanOrEqual(4);
+    await writeFile(
+      file,
+      written.replace(/^(\s+\w+): null$/gm, (_, key: string) =>
+        key.trim() === "note" ? `${key}: Revisada.` : `${key}: 4`,
+      ),
+    );
+
+    vi.setSystemTime(new Date("2026-12-04T08:00:00.000Z"));
+    const later = await harness({ cases: bothCases, runs: [[safeScript()], [adaptScript()]] });
+    await settle(["--runs", "1"], later.deps);
+    expect(later.stdout()).toContain(`## Comparación con la Baseline \`${RUN_ID}\``);
+    expect(later.stdout()).not.toContain("revisión humana pendiente");
+
+    let out = "";
+    const calibrateDeps = {
+      judge: fakeJudge(4),
+      rootDir,
+      stdout: {
+        write: (text: string) => {
+          out += text;
+        },
+      },
+      env: { ANTHROPIC_API_KEY: "sk-test" },
+    };
+    expect(await calibrate(["--append", `evals/reviews/${RUN_ID}.yaml`], calibrateDeps)).toBe(0);
+    expect(await calibrate([], calibrateDeps)).toBe(0);
+    expect(out).toContain("Coinciden 2/2 entradas (100 %): el juez está calibrado.");
   });
 });
