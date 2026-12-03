@@ -17,9 +17,11 @@ const CALIBRATE_FLAGS = ["--append"];
 describe("README", () => {
   it("names only pnpm scripts that exist", () => {
     // Commands in code: a line of a code block, or a `code span`.
-    const named = [...readme.matchAll(/(?:^\s*|`)pnpm (?:-s )?([a-z][a-z:-]*)/gm)].map((m) => m[1]);
+    const named = [...readme.matchAll(/(?:^\s*|`)pnpm (?:-s )?([a-z][a-z:-]*)/gm)].map(
+      (m) => m[1] ?? "",
+    );
     const builtins = ["install"];
-    const unknown = named.filter((name) => !scripts.includes(name!) && !builtins.includes(name!));
+    const unknown = named.filter((name) => !scripts.includes(name) && !builtins.includes(name));
     expect(unknown).toEqual([]);
   });
 
@@ -32,7 +34,7 @@ describe("README", () => {
 
   it("names no eval flag the commands don't accept", () => {
     const named = new Set(
-      [...readme.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => `--${m[1]}`),
+      [...readme.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => `--${m[1] ?? ""}`),
     );
     const known = [...EVAL_FLAGS, ...CALIBRATE_FLAGS];
     const unknown = [...named].filter((flag) => !known.includes(flag));
