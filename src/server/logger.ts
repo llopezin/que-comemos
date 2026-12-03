@@ -33,6 +33,8 @@ const REDACT_PATHS = [
   ]),
   "anthropicApiKey",
   "*.anthropicApiKey",
+  "groqApiKey",
+  "*.groqApiKey",
   "apiKey",
   "*.apiKey",
   ...PERSON_DATA_KEYS.flatMap((key) => [key, `*.${key}`]),

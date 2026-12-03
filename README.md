@@ -49,7 +49,7 @@ cp .env.example .env
 
   Hace falta para proponer recetas y para la conversación de adaptación. Sin clave, el servidor arranca y responde a `/api/health`, pero esas dos rutas responden 503 con un error claro (`missing_api_key`). La clave solo la lee el servidor y nunca llega al navegador. `.env` está en `.gitignore`: no la subas al repositorio.
 
-- **`RECIPES_MODEL` y `ADAPTATION_MODEL`** eligen los modelos (por defecto, Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación). Un modelo nuevo tiene que tener precio en la tabla de precios del servidor (`MODEL_PRICES`): si alguna de las dos variables nombra un modelo sin precio, el servidor no arranca, porque su coste no contaría para el límite de uso.
+- **`RECIPES_MODEL` y `ADAPTATION_MODEL`** eligen los modelos (por defecto, Sonnet 5.5 para las recetas y Haiku 5.5 para la conversación). Un modelo nuevo tiene que tener precio en la tabla de precios del servidor (`MODEL_CATALOG`): si alguna de las dos variables nombra un modelo sin precio, el servidor no arranca, porque su coste no contaría para el límite de uso.
 - **`OTEL_EXPORTER_OTLP_ENDPOINT`** apunta al colector (`http://localhost:4318`). Si lo dejas vacío, la telemetría se descarta y la app funciona igual.
 
 ## Desarrollo

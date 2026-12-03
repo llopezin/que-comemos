@@ -26,6 +26,19 @@ describe("estimateCost", () => {
     expect(estimateCost("claude-haiku-5-5", usage)).toBeCloseTo(0.6, 10);
   });
 
+  it("prices both gpt-oss models, with cached input at half the input price", () => {
+    const usage = {
+      inputTokens: 1_000_000,
+      cacheCreationInputTokens: 0,
+      cacheReadInputTokens: 1_000_000,
+      outputTokens: 1_000_000,
+    };
+
+    // $0.33 + $0.165 + $0.71 and $0.17 + $0.085 + $0.36
+    expect(estimateCost("openai/gpt-oss-120b", usage)).toBeCloseTo(1.205, 10);
+    expect(estimateCost("openai/gpt-oss-20b", usage)).toBeCloseTo(0.615, 10);
+  });
+
   it("has no estimate for a model without a price", () => {
     const usage = {
       inputTokens: 10,

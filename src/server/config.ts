@@ -11,6 +11,8 @@ export interface Config {
   environment: Environment;
   /** Optional: the server starts and answers health without it. */
   anthropicApiKey: string | undefined;
+  /** Optional, like the Anthropic key: needed only by a route whose model Groq serves. */
+  groqApiKey: string | undefined;
   /** Optional: telemetry is dropped when no collector is configured. No trailing slash. */
   otlpEndpoint: string | undefined;
   /**
@@ -41,6 +43,7 @@ export function loadConfig(env: Env): Config {
     port: parsePort(optional(env.PORT)),
     environment,
     anthropicApiKey: optional(env.ANTHROPIC_API_KEY),
+    groqApiKey: optional(env.GROQ_API_KEY),
     otlpEndpoint: optional(env.OTEL_EXPORTER_OTLP_ENDPOINT?.replace(/\/+$/, "")),
     captureContent:
       environment !== "production" &&

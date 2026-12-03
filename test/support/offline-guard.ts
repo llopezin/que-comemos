@@ -83,5 +83,9 @@ export function describeOfflineGuard(): void {
     it("unsets ANTHROPIC_API_KEY", () => {
       expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
     });
+
+    it("unsets GROQ_API_KEY", () => {
+      expect(process.env.GROQ_API_KEY).toBeUndefined();
+    });
   });
 }
