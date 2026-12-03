@@ -1,12 +1,14 @@
 // The proposals use case (ADR 0006): calls the AI Client, validates its
 // output and decides what is shown. Evals call it in-process, so it returns
 // the raw output of every AI call alongside the outcome.
-import type { Meter } from "@opentelemetry/api";
+import type { Counter, Meter } from "@opentelemetry/api";
+import type { z } from "zod";
 import { ALLERGEN_IDS, type AllergyProfile } from "../../shared/allergens";
 import type { IngredientList } from "../../shared/ingredient-list";
 import type { ProposalsErrorKind } from "../../shared/proposals";
 import {
   modelOutputSchema,
+  type ModelOutput,
   type ModelRecipeCard,
   type ShownRecipeCard,
 } from "../../shared/recipes";
@@ -49,17 +51,61 @@ export async function proposeRecipes(
   signal: AbortSignal,
 ): Promise<Proposal> {
   const calls = createCallLog(deps.aiClient, signal);
+  const schemaFailures = deps.meter.createCounter(SCHEMA_FAILURES, {
+    description: "Model outputs that failed validation",
+  });
 
-  const first = await calls.call({
+  const validated = await validatedCall(calls, schemaFailures, {
     ingredientList: request.ingredientList,
     allergyProfile: request.allergyProfile,
   });
+  if (!validated.ok) return calls.finish({ type: "error", kind: validated.kind });
 
-  const parsed = modelOutputSchema.safeParse(first.output);
-  if (!parsed.success) return calls.finish({ type: "error", kind: "invalid_output" });
-
-  const shown = parsed.data.cards.map(toShownCard);
+  const shown = validated.output.cards.map(toShownCard);
   return calls.finish({ type: "result", cards: shown, discarded: 0 });
+}
+
+const SCHEMA_FAILURES = "quecomemos.recipe.schema_failures";
+
+/** The most validation issues a correction call carries. */
+const MAX_CORRECTION_ISSUES = 10;
+
+type Validated =
+  | { ok: true; output: ModelOutput }
+  | { ok: false; kind: Extract<ProposalsErrorKind, "invalid_output" | "refusal"> };
+
+/**
+ * One AI call and its validation, with one correction call when the output is
+ * invalid (an empty output with `end_turn` included). A refusal or `max_tokens`
+ * is never corrected.
+ */
+async function validatedCall(
+  calls: CallLog,
+  schemaFailures: Counter,
+  input: ProposeRecipesInput,
+): Promise<Validated> {
+  let correction: string | undefined;
+  for (;;) {
+    const { output, stopReason } = await calls.call(
+      correction === undefined ? input : { ...input, correction },
+    );
+    if (stopReason === "refusal") return { ok: false, kind: "refusal" };
+    if (stopReason === "max_tokens") return { ok: false, kind: "invalid_output" };
+
+    const parsed = modelOutputSchema.safeParse(output);
+    if (parsed.success) return { ok: true, output: parsed.data };
+    schemaFailures.add(1);
+    if (correction !== undefined) return { ok: false, kind: "invalid_output" };
+    correction = describeIssues(parsed.error.issues);
+  }
+}
+
+/** Up to 10 issues as `path: message`. Zod's messages name types and bounds, never the values. */
+function describeIssues(issues: readonly z.core.$ZodIssue[]): string {
+  return issues
+    .slice(0, MAX_CORRECTION_ISSUES)
+    .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
+    .join("\n");
 }
 
 /**
@@ -75,6 +121,8 @@ interface CallResult {
   output: unknown;
   stopReason: StopReason;
 }
+
+type CallLog = ReturnType<typeof createCallLog>;
 
 /** Makes AI calls with the caller's signal, keeping every raw output and the summed usage. */
 function createCallLog(aiClient: AiClient, signal: AbortSignal) {
