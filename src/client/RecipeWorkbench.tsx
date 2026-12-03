@@ -51,13 +51,18 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
   return (
     <section className="chat" aria-label="Adaptar la receta">
       <div role="log" aria-label="Chat de la receta" className="chat-thread">
-        {chat.thread.map((entry) => (
+        {chat.thread.map((entry, index) => (
           <Bubble
             key={entry.id}
             message={entry}
-            onRetry={() => {
-              chat.retry(entry.id);
-            }}
+            // Only the latest turn can be retried.
+            onRetry={
+              index === chat.thread.length - 1
+                ? () => {
+                    chat.retry(entry.id);
+                  }
+                : undefined
+            }
           />
         ))}
       </div>
@@ -94,7 +99,9 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
             ■ Detener
           </button>
         ) : (
-          <button type="submit">Enviar</button>
+          <button type="submit" disabled={chat.limited}>
+            Enviar
+          </button>
         )}
       </form>
     </section>
@@ -102,18 +109,25 @@ function AdaptationChatPanel({ chat }: { chat: AdaptationChat }) {
 }
 
 /** One thread message, always as plain text: line breaks kept, never Markdown or HTML. */
-function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry: () => void }) {
+function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry?: () => void }) {
   switch (message.role) {
     case "person":
       return <div className="chat-bubble chat-person">{message.text}</div>;
     case "app":
-      return <div className="chat-app">{message.text}</div>;
+      return (
+        <div className="chat-app">
+          <p>{message.text}</p>
+          {message.retry === true && onRetry !== undefined && <Retry onRetry={onRetry} />}
+        </div>
+      );
     case "assistant": {
       const incomplete = message.status === "stopped" || message.status === "cut";
+      // A failed reply's text stays dashed; the app message after it says why.
+      const dashed = incomplete || message.status === "failed";
       return (
         <div
           className={
-            incomplete ? "chat-bubble chat-assistant chat-incomplete" : "chat-bubble chat-assistant"
+            dashed ? "chat-bubble chat-assistant chat-incomplete" : "chat-bubble chat-assistant"
           }
         >
           <p className="chat-text">
@@ -126,14 +140,25 @@ function Bubble({ message, onRetry }: { message: ThreadMessage; onRetry: () => v
           </p>
           {incomplete && (
             <p className="chat-incomplete-note">
-              <span>{message.status === "stopped" ? STOPPED : CUT}</span>{" "}
-              <button type="button" onClick={onRetry}>
-                Reintentar
-              </button>
+              <span>{message.status === "stopped" ? STOPPED : CUT}</span>
+              {onRetry !== undefined && (
+                <>
+                  {" "}
+                  <Retry onRetry={onRetry} />
+                </>
+              )}
             </p>
           )}
         </div>
       );
     }
   }
+}
+
+function Retry({ onRetry }: { onRetry: () => void }) {
+  return (
+    <button type="button" onClick={onRetry}>
+      Reintentar
+    </button>
+  );
 }

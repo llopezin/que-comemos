@@ -8,14 +8,20 @@ import {
   type NotAppliedReason,
 } from "../shared/chat-window";
 
-/** How far a reply got. Stopped and cut replies are incomplete. */
-export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut";
+/**
+ * How far a reply got. Stopped and cut replies are incomplete. A failed reply
+ * is the text that came before the turn failed: an app message follows it.
+ */
+export type ReplyStatus = "streaming" | "complete" | "stopped" | "cut" | "failed";
 
 export type ChatMessage =
   | { role: "person"; text: string }
   | { role: "assistant"; text: string; status: ReplyStatus; notApplied?: NotAppliedReason }
-  /** A message from the app itself, e.g. a failure. Never sent to Claude. */
-  | { role: "app"; text: string };
+  /**
+   * A message from the app itself, e.g. a failure. Never sent to Claude.
+   * `retry`: it offers Reintentar, which re-sends the message it follows.
+   */
+  | { role: "app"; text: string; retry?: boolean };
 
 /**
  * The window for the next turn, from the thread before the message being
