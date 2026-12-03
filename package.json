@@ -1,0 +1,76 @@
+{
+  "name": "que-cocino",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "docker compose up -d && concurrently -k -n web,api -c cyan,magenta \"vite\" \"tsx watch --import ./src/server/otel-register.ts --import ./src/server/telemetry.ts src/server/main.ts\"",
+    "build": "tsc -b && vite build && esbuild src/server/main.ts src/server/otel-register.ts src/server/telemetry.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --outdir=dist/server",
+    "start": "node --import ./dist/server/otel-register.js --import ./dist/server/telemetry.js dist/server/main.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -b",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "trace:check": "pnpm build && node scripts/trace-check.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.302.0",
+    "@opentelemetry/exporter-metrics-otlp-proto": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/instrumentation": "^0.302.0",
+    "@opentelemetry/instrumentation-fetch": "^0.302.0",
+    "@opentelemetry/instrumentation-http": "^0.302.0",
+    "@opentelemetry/instrumentation-pino": "^0.71.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
+    "@opentelemetry/sdk-metrics": "^3.1.2",
+    "@opentelemetry/sdk-node": "^0.302.0",
+    "@opentelemetry/sdk-trace": "^3.1.2",
+    "hono": "^4.13.23",
+    "pino": "^10.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-import-resolver-typescript": "^4.4.5",
+    "eslint-plugin-import-x": "^4.18.1",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "jiti": "^2.7.0",
+    "jsdom": "^31.0.1",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "undici": "^7.30.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

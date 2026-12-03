@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "./config";
+
+describe("loadConfig", () => {
+  it("starts with no key and no OTLP endpoint", () => {
+    const config = loadConfig({});
+
+    expect(config.anthropicApiKey).toBeUndefined();
+    expect(config.otlpEndpoint).toBeUndefined();
+  });
+
+  it("defaults to port 8787 in development", () => {
+    const config = loadConfig({});
+
+    expect(config.port).toBe(8787);
+    expect(config.environment).toBe("development");
+  });
+
+  it("reads port, environment, key and OTLP endpoint from the env", () => {
+    const config = loadConfig({
+      PORT: "4000",
+      NODE_ENV: "production",
+      ANTHROPIC_API_KEY: "sk-test",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://localhost:4318",
+    });
+
+    expect(config).toEqual({
+      port: 4000,
+      environment: "production",
+      anthropicApiKey: "sk-test",
+      otlpEndpoint: "http://localhost:4318",
+      captureContent: false,
+    });
+  });
+
+  describe("content capture", () => {
+    it("is off when the env does not ask for it", () => {
+      expect(loadConfig({}).captureContent).toBe(false);
+    });
+
+    it("follows OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT outside production", () => {
+      const config = loadConfig({
+        NODE_ENV: "development",
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "true",
+      });
+
+      expect(config.captureContent).toBe(true);
+    });
+
+    it("is forced off in production even when the env asks for it", () => {
+      const config = loadConfig({
+        NODE_ENV: "production",
+        OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "true",
+      });
+
+      expect(config.captureContent).toBe(false);
+    });
+  });
+
+  it("strips trailing slashes from the OTLP endpoint", () => {
+    const config = loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318//" });
+
+    expect(config.otlpEndpoint).toBe("http://collector:4318");
+  });
+
+  it("treats empty strings as unset", () => {
+    const config = loadConfig({ ANTHROPIC_API_KEY: "", OTEL_EXPORTER_OTLP_ENDPOINT: "" });
+
+    expect(config.anthropicApiKey).toBeUndefined();
+    expect(config.otlpEndpoint).toBeUndefined();
+  });
+
+  it("rejects a port that is not a number", () => {
+    expect(() => loadConfig({ PORT: "abc" })).toThrow(/PORT/);
+  });
+
+  it("rejects an unknown environment", () => {
+    expect(() => loadConfig({ NODE_ENV: "staging" })).toThrow(/NODE_ENV/);
+  });
+});

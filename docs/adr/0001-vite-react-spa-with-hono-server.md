@@ -1,6 +1,6 @@
 # Vite + React SPA with a separate Hono server, not Next.js
 
-The app is a Vite + React single-page app and a Hono server on Node, in one pnpm package (`src/client`, `src/server`, `src/shared`). In production, one Node process serves both the built SPA and `/api`. We chose this so the AI Client and the API key can only ever live in a separate server build. A lint rule stops `src/client` from importing `src/server`. Hono's streaming exposes the request's abort signal directly, so a browser disconnect becomes an abort of the Claude request with no extra wiring.
+The app is a Vite + React single-page app and a Hono server on Node, in one pnpm package (`src/client`, `src/server`, `src/shared`). In production, one Node process serves both the built SPA and `/api`. We chose this so the AI Client and the API key can only ever live in a separate server build. A lint rule stops `src/client` from importing `src/server`. One exception: colocated `*.test.ts(x)` files may import the server, because the jsdom UI tests run against the in-process app (ADR 0006), and Vite never reaches test files. Hono's streaming exposes the request's abort signal directly, so a browser disconnect becomes an abort of the Claude request with no extra wiring.
 
 ## Considered Options
 
