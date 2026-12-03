@@ -9,6 +9,22 @@ export interface AiConfig {
   /** Covers thinking plus the answer: 4 cards and a thinking spike. */
   recipesMaxTokens: number;
   recipesEffort: Effort;
+  retry: RetryConfig;
+}
+
+/** The adapter's retry loop and timers (ADR 0006). Times in milliseconds. */
+export interface RetryConfig {
+  /** Attempts per AI Client call, the first included. */
+  maxAttempts: number;
+  /** Backoff before the second attempt; it doubles per retry up to `backoffMaxMs`, then takes jitter. */
+  backoffBaseMs: number;
+  backoffMaxMs: number;
+  /** A longer `retry-after` gives up at once instead of waiting. */
+  retryAfterCapMs: number;
+  /** From sending the request to the first upstream SSE event. Well above 20 s, so slow is not an error. */
+  firstByteTimeoutMs: number;
+  /** The longest gap between upstream SSE events once the stream has started. */
+  stallTimeoutMs: number;
 }
 
 /** USD per million tokens. `cacheWrite` is the 5-minute TTL write. */
@@ -41,5 +57,13 @@ export function loadAiConfig(env: Readonly<Record<string, string | undefined>>):
       recipesModel === undefined || recipesModel === "" ? "claude-sonnet-5-5" : recipesModel,
     recipesMaxTokens: 6000,
     recipesEffort: "low",
+    retry: {
+      maxAttempts: 3,
+      backoffBaseMs: 1000,
+      backoffMaxMs: 8000,
+      retryAfterCapMs: 10_000,
+      firstByteTimeoutMs: 60_000,
+      stallTimeoutMs: 30_000,
+    },
   };
 }

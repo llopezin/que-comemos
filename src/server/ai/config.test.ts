@@ -4,11 +4,24 @@ import { CACHE_MINIMUM_TOKENS, MODEL_PRICES } from "./config";
 
 describe("the AI config", () => {
   it("proposes recipes with Sonnet 5.5, 6,000 max tokens and low effort by default", () => {
-    expect(loadConfig({}).ai).toEqual({
+    expect(loadConfig({}).ai).toMatchObject({
       recipesModel: "claude-sonnet-5-5",
       recipesMaxTokens: 6000,
       recipesEffort: "low",
     });
+  });
+
+  it("holds the retry numbers and timers, the first-byte timeout well above 20 s", () => {
+    const { retry } = loadConfig({}).ai;
+    expect(retry).toEqual({
+      maxAttempts: 3,
+      backoffBaseMs: 1000,
+      backoffMaxMs: 8000,
+      retryAfterCapMs: 10_000,
+      firstByteTimeoutMs: 60_000,
+      stallTimeoutMs: 30_000,
+    });
+    expect(retry.firstByteTimeoutMs).toBeGreaterThanOrEqual(2 * 20_000);
   });
 
   it("lets the env override the recipes model, for eval variants", () => {
