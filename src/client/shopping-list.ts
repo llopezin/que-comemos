@@ -23,7 +23,8 @@ export function normaliseName(name: string): string {
 
 /**
  * Adds a recipe's missing lines. A recipe already on an item has its
- * quantity replaced; a ticked item that gains a new recipe is unticked.
+ * quantity replaced; a ticked item that gains a new recipe, or a new
+ * quantity for one it has, is unticked.
  */
 export function addMissing(
   list: ShoppingList,
@@ -45,6 +46,8 @@ export function addMissing(
       item.sources.push(source);
       item.checked = false;
     } else {
+      // A new quantity on a ticked item: there is more to buy.
+      if (item.sources[index]?.quantity !== source.quantity) item.checked = false;
       item.sources[index] = source;
     }
   }

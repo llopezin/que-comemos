@@ -95,7 +95,7 @@ describe("addMissing", () => {
     ]);
   });
 
-  it("keeps a ticked item ticked when the same recipe is added again", () => {
+  it("keeps a ticked item ticked when the same recipe is added again with the same quantity", () => {
     const ticked: ShoppingList = [
       {
         key: "sal",
@@ -106,6 +106,26 @@ describe("addMissing", () => {
     ];
 
     expect(addMissing(ticked, "Tortilla", [line("sal", "1 pizca")])[0]?.checked).toBe(true);
+  });
+
+  it("unticks a ticked item when the same recipe is added again with a new quantity", () => {
+    const ticked: ShoppingList = [
+      {
+        key: "huevos",
+        name: "huevos",
+        checked: true,
+        sources: [{ recipe: "Tortilla", quantity: "4 unidades" }],
+      },
+    ];
+
+    expect(addMissing(ticked, "Tortilla", [line("huevos", "8 unidades")])).toEqual([
+      {
+        key: "huevos",
+        name: "huevos",
+        checked: false,
+        sources: [{ recipe: "Tortilla", quantity: "8 unidades" }],
+      },
+    ]);
   });
 
   it("does not change the list it was given", () => {
