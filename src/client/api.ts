@@ -3,6 +3,7 @@
 import { SpanStatusCode, trace, type Tracer } from "@opentelemetry/api";
 import type { ProfileEntryId } from "../shared/allergens";
 import {
+  aiUnavailableErrorSchema,
   PROPOSALS_PATH,
   proposalsEventSchema,
   validationErrorSchema,
@@ -114,6 +115,10 @@ async function readProposals(
   if (response.status === 400) {
     const error = validationErrorSchema.safeParse(await readJson(response));
     if (error.success) return { type: "validation", error: error.data };
+  }
+  if (response.status === 503) {
+    const error = aiUnavailableErrorSchema.safeParse(await readJson(response));
+    if (error.success) return { type: "unavailable" };
   }
   if (response.status !== 200 || response.body === null) return { type: "cut" };
 
