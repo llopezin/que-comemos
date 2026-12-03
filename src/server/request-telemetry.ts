@@ -2,7 +2,7 @@ import { context } from "@opentelemetry/api";
 import { getRPCMetadata, RPCType } from "@opentelemetry/core";
 import type { MiddlewareHandler } from "hono";
 import { routePath } from "hono/route";
-import type { Clock, Logger } from "./app";
+import type { AppLogger, Clock } from "./deps";
 
 /**
  * Names the HttpInstrumentation server span after the matched Hono route
@@ -10,7 +10,7 @@ import type { Clock, Logger } from "./app";
  * span, so under the telemetry preload the line carries `trace_id` and `span_id`.
  * Only method, route, status and duration are logged: never headers or bodies.
  */
-export function requestTelemetry(logger: Logger, clock: Clock): MiddlewareHandler {
+export function requestTelemetry(logger: AppLogger, clock: Clock): MiddlewareHandler {
   return async (c, next) => {
     const started = clock.now().getTime();
     await next();

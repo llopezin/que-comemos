@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient } from "../../test/support/fake-ai-client";
 import { createAiClientFactory } from "./ai-client-factory";
-import { createApp, type AppDeps } from "./app";
+import { createApp } from "./app";
 import { loadConfig } from "./config";
+import type { AppDeps } from "./deps";
 import { createLogger } from "./logger";
 
 interface RecordedCall {

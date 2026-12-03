@@ -1,11 +1,11 @@
 import { Hono } from "hono";
-import type { Logger } from "./app";
+import type { AppLogger } from "./deps";
 
 export interface OtelProxyDeps {
   /** The collector's base URL; with none, browser spans are dropped. */
   otlpEndpoint: string | undefined;
   fetch: typeof globalThis.fetch;
-  logger: Logger;
+  logger: AppLogger;
 }
 
 /**
