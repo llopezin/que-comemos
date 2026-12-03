@@ -237,6 +237,54 @@ describe("a Person at their Usage Limit", () => {
     expect(proponer().disabled).toBe(true);
   });
 
+  it("with a chat limit and a proposals limit both active, the later reset picks the copy", async () => {
+    let proposalPosts = 0;
+    let answerProposals: (response: Response) => void = () => {};
+    renderWithBudget(
+      0.25,
+      [
+        [
+          output({ cards: [cards.tortilla, cards.revuelto] }),
+          done({ usage: { ...SPENDS_THE_DAY, outputTokens: 30_000 } }),
+        ],
+      ],
+      {
+        // The second proposal is held, to be answered by the IP floor later.
+        network: (request, forward) => {
+          if (new URL(request.url).pathname !== PROPOSALS_PATH) return forward(request);
+          if (++proposalPosts === 1) return forward(request);
+          return new Promise((resolve) => (answerProposals = resolve));
+        },
+      },
+    );
+    await openTortilla();
+    await person.click(screen.getByRole("button", { name: "☆ Guardar" }));
+    await person.click(proponer());
+
+    await person.click(favouritesChip());
+    await person.click(
+      within(panel("Favoritas")).getByRole("button", { name: "Abrir Tortilla de patatas" }),
+    );
+    await sendMessage("¿Puedo congelarla?");
+    await screen.findByText(PERSON_COPY);
+
+    const inAMinute = new Date(Date.now() + 60_000);
+    const body = { error: "usage_limit", scope: "ip", resetAt: inAMinute.toISOString() };
+    await act(async () => {
+      answerProposals(Response.json(body, { status: 429 }));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    screen.getByText(PERSON_COPY);
+    expect(screen.queryByText(IP_COPY)).toBeNull();
+    advanceTo(new Date(inAMinute.getTime() + 1000));
+    screen.getByText(PERSON_COPY);
+    expect(enviar().disabled).toBe(true);
+  });
+
   it("disables the failed proposals' Reintentar too, and never sends it", async () => {
     // A stored Favourite to chat on, and a proposal that fails having spent the day.
     const tortilla = { ...cards.tortilla, allergens: ["eggs"] };
