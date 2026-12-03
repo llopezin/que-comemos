@@ -31,6 +31,7 @@ describe("loadConfig", () => {
       otlpEndpoint: "http://localhost:4318",
       captureContent: false,
       ai: loadConfig({}).ai,
+      ipFloor: { limit: 30, windowMs: 600_000 },
     });
   });
 
