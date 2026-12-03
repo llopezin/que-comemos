@@ -67,7 +67,9 @@ describe("the loading state (row 2), on fake time", () => {
   // Testing Library's async helpers (userEvent, waitFor) wait on setTimeout,
   // which fake timers freeze, so these tests use the synchronous fireEvent.
   function setupAndPropose() {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
     const rendered = renderWithAi(hangs.scripts);
     fireEvent.change(list(), { target: { value: hangs.ingredients } });
     fireEvent.click(proponer());

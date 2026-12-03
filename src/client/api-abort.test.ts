@@ -11,8 +11,9 @@ import { createApi, type Fetch } from "./api";
 
 const request = { ingredients: "garbanzos, espinacas", allergies: [] };
 
-function abortError(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+/** What `fetch` rejects with on abort. */
+function abortError(): Error {
+  return new DOMException("This operation was aborted", "AbortError");
 }
 
 /** Never answers; rejects the way `fetch` does once the signal aborts. */
@@ -21,7 +22,7 @@ const hangingFetch: Fetch = (_input, init) =>
     const signal = init?.signal;
     if (!signal) return;
     signal.addEventListener("abort", () => {
-      reject(abortError(signal));
+      reject(abortError());
     });
   });
 
@@ -31,13 +32,11 @@ const stalledStreamFetch: Fetch = (_input, init) => {
     start(controller) {
       const signal = init?.signal;
       signal?.addEventListener("abort", () => {
-        controller.error(abortError(signal));
+        controller.error(abortError());
       });
     },
   });
-  return Promise.resolve(
-    new Response(body, { headers: { "content-type": "text/event-stream" } }),
-  );
+  return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 };
 
 async function abortMidFlight(fetch: Fetch) {
