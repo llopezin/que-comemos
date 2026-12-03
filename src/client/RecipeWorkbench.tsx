@@ -7,6 +7,8 @@ import type { ShownRecipeCard } from "../shared/recipes";
 import type { Api } from "./api";
 import { RecipeCard } from "./RecipeCard";
 import { UsageLimitContext } from "./usage-limit";
+import { findSaved } from "./favourites";
+import { FavouritesContext } from "./useFavourites";
 import { AddToShoppingListContext } from "./useShoppingList";
 import { useAdaptationChat, type AdaptationChat, type KeyedChatMessage } from "./useAdaptationChat";
 
@@ -24,6 +26,7 @@ export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) 
   // A conflicting card is never shown, even after a mid-chat profile change.
   const { conflicts } = checkAllergens(chat.card, allergies);
   const addToShoppingList = useContext(AddToShoppingListContext);
+  const favourites = useContext(FavouritesContext);
   /** The card whose «Te falta» lines were last added: the confirmation shows only on it. */
   const [addedFrom, setAddedFrom] = useState<ShownRecipeCard>();
   return (
@@ -42,6 +45,10 @@ export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) 
             setAddedFrom(chat.card);
           }}
           added={addedFrom === chat.card}
+          onToggleSaved={() => {
+            favourites.toggle(chat.card);
+          }}
+          saved={findSaved(favourites.items, chat.card) !== undefined}
         />
       )}
       <AdaptationChatPanel chat={chat} />

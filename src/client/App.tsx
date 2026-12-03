@@ -6,16 +6,20 @@ import { AllergyPrompt } from "./AllergyPrompt";
 import { isPromptDone, markPromptDone } from "./allergy-profile-storage";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
+import type { ShownRecipeCard } from "../shared/recipes";
+import { FavouritesPanel } from "./FavouritesPanel";
 import { PanelChip } from "./PanelChip";
 import { ProposalsView } from "./ProposalsView";
+import { RecipeWorkbench } from "./RecipeWorkbench";
 import { ShoppingListPanel } from "./ShoppingListPanel";
 import { useAllergyProfile } from "./useAllergyProfile";
 import { later, UsageLimitContext, useUntil, type UsageLimit } from "./usage-limit";
 import { useProposals, type ProposalsState } from "./useProposals";
+import { FavouritesContext, useFavourites } from "./useFavourites";
 import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
 
 /** The side panel open beside the main area, if any: one at a time. */
-type SidePanel = "shopping";
+type SidePanel = "shopping" | "favourites";
 
 export interface AppProps {
   api: Api;
@@ -44,6 +48,10 @@ export function App({ api }: AppProps) {
   const profileSection = useRef<HTMLElement>(null);
   const shoppingList = useShoppingList();
   const shoppingListId = useId();
+  const favourites = useFavourites();
+  const favouritesId = useId();
+  /** The Favourite shown in the main area instead of the proposals, which are kept. */
+  const [openedFavourite, setOpenedFavourite] = useState<OpenedFavourite>();
   const [openPanel, setOpenPanel] = useState<SidePanel>();
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
@@ -79,6 +87,7 @@ export function App({ api }: AppProps) {
   function send() {
     setProposalHeld(false);
     if (isBlank(ingredients)) return;
+    setOpenedFavourite(undefined);
     setSentIngredients(ingredients);
     proposals.propose({ ingredients, allergies });
   }
@@ -126,6 +135,14 @@ export function App({ api }: AppProps) {
           open={openPanel === "shopping"}
           onToggle={() => {
             togglePanel("shopping");
+          }}
+        />
+        <PanelChip
+          label={`☆ Favoritas (${String(favourites.items.length)})`}
+          controls={favouritesId}
+          open={openPanel === "favourites"}
+          onToggle={() => {
+            togglePanel("favourites");
           }}
         />
       </header>
@@ -199,18 +216,42 @@ export function App({ api }: AppProps) {
         )}
         <UsageLimitContext value={usageLimit}>
           <AddToShoppingListContext value={shoppingList.add}>
-            <ProposalsView
-              state={proposals.state}
-              onStop={() => {
-                proposals.stop();
-              }}
-              onRetry={propose}
-              onEditList={() => {
-                listField.current?.focus();
-              }}
-              api={api}
-              allergies={allergies}
-            />
+            <FavouritesContext value={favourites}>
+              {openedFavourite !== undefined && (
+                <section aria-label="Favorita" className="favourite-view">
+                  <button
+                    type="button"
+                    className="proposal-back"
+                    onClick={() => {
+                      setOpenedFavourite(undefined);
+                    }}
+                  >
+                    Volver
+                  </button>
+                  <RecipeWorkbench
+                    key={openedFavourite.key}
+                    api={api}
+                    card={openedFavourite.card}
+                    allergies={allergies}
+                  />
+                </section>
+              )}
+              {/* Kept mounted while a Favourite is open, so «Volver» finds them as they were. */}
+              <div hidden={openedFavourite !== undefined}>
+                <ProposalsView
+                  state={proposals.state}
+                  onStop={() => {
+                    proposals.stop();
+                  }}
+                  onRetry={propose}
+                  onEditList={() => {
+                    listField.current?.focus();
+                  }}
+                  api={api}
+                  allergies={allergies}
+                />
+              </div>
+            </FavouritesContext>
           </AddToShoppingListContext>
         </UsageLimitContext>
       </main>
@@ -222,8 +263,31 @@ export function App({ api }: AppProps) {
           setOpenPanel(undefined);
         }}
       />
+      <FavouritesPanel
+        id={favouritesId}
+        open={openPanel === "favourites"}
+        favourites={favourites}
+        allergies={allergies}
+        onOpen={(favourite) => {
+          // A snapshot of the snapshot: removing the Favourite leaves the view open.
+          setOpenedFavourite((opened) => ({
+            card: favourite.card,
+            key: (opened?.key ?? 0) + 1,
+          }));
+          setOpenPanel(undefined);
+        }}
+        onClose={() => {
+          setOpenPanel(undefined);
+        }}
+      />
     </div>
   );
+}
+
+/** A Favourite open in the main area. A new `key` starts a new Adaptation Chat. */
+interface OpenedFavourite {
+  card: ShownRecipeCard;
+  key: number;
 }
 
 const EMPTY_LIST = "Escribe al menos un ingrediente.";
