@@ -1,9 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
-import { renderApp, type RenderAppOptions } from "../../test/support/render-app";
-import type { AllergyProfile } from "../shared/allergens";
+import { renderApp } from "../../test/support/render-app";
+import { PROFILE_ENTRY_LABELS } from "../shared/allergens";
 import {
   injection,
   noSafeRecipes,
@@ -12,9 +12,9 @@ import {
   type ProposalsScenario,
 } from "../../test/support/scenarios";
 
-function renderWithAi(scripts: readonly Script[] = [], network?: RenderAppOptions["network"]) {
+function renderWithAi(scripts: readonly Script[] = []) {
   const ai = createFakeAiClient(scripts);
-  const rendered = renderApp({ deps: { aiClientFactory: () => ai }, network });
+  const rendered = renderApp({ deps: { aiClientFactory: () => ai } });
   const posts = () => rendered.requests.filter((request) => request.method === "POST");
   return { ai, posts, ...rendered };
 }
@@ -135,28 +135,13 @@ describe("the Ingredient List field", () => {
   });
 });
 
-/**
- * Sends `allergies` as the Allergy Profile of every proposals request, so the
- * server's Allergen Check runs against it until the profile checklist lands.
- */
-function withProfile(allergies: AllergyProfile): RenderAppOptions["network"] {
-  return async (request, forward) => {
-    if (request.method !== "POST") return forward(request);
-    const body = (await request.json()) as Record<string, unknown>;
-    return forward(
-      new Request(request.url, {
-        method: "POST",
-        headers: request.headers,
-        body: JSON.stringify({ ...body, allergies }),
-        signal: request.signal,
-      }),
-    );
-  };
-}
-
 async function proposeScenario(scenario: ProposalsScenario) {
   const user = userEvent.setup();
-  const rendered = renderWithAi(scenario.scripts, withProfile(scenario.allergies));
+  const rendered = renderWithAi(scenario.scripts);
+  const profile = screen.getByRole("region", { name: "Alergias e intolerancias" });
+  for (const id of scenario.allergies) {
+    await user.click(within(profile).getByRole("checkbox", { name: PROFILE_ENTRY_LABELS[id] }));
+  }
   await user.type(list(), scenario.ingredients);
   await user.click(proponer());
   return { user, ...rendered };
@@ -213,5 +198,55 @@ describe("allergen-violating recipes (row 7)", () => {
 
     expect(document.activeElement).toBe(list());
     expect((list() as HTMLTextAreaElement).value).toBe(noSafeRecipes.ingredients);
+  });
+});
+
+describe("our 429, the IP floor", () => {
+  const T0 = new Date("2026-01-01T10:00:00Z").getTime();
+  const BANNER = "Demasiadas peticiones seguidas; espera unos minutos.";
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the amber banner, keeps the list and disables Proponer until resetAt, sending once", async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    let proposalFetches = 0;
+    renderApp({
+      network: (request, forward) => {
+        if (request.method !== "POST") return forward(request);
+        proposalFetches++;
+        const resetAt = new Date(T0 + 60_000).toISOString();
+        return Promise.resolve(
+          Response.json({ error: "usage_limit", scope: "ip", resetAt }, { status: 429 }),
+        );
+      },
+    });
+
+    await user.type(list(), "huevos");
+    await user.click(proponer());
+
+    const banner = await screen.findByText(BANNER);
+    expect(banner.closest("[role=alert]")?.className).toContain("amber");
+    expect((proponer() as HTMLButtonElement).disabled).toBe(true);
+    expect((list() as HTMLTextAreaElement).value).toBe("huevos");
+    await user.click(proponer());
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect((proponer() as HTMLButtonElement).disabled).toBe(true);
+    expect(proposalFetches).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+
+    expect((proponer() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(BANNER)).toBeNull();
+    expect(proposalFetches).toBe(1);
   });
 });

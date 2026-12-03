@@ -9,6 +9,8 @@ export interface IngredientListFormProps {
   message: string | undefined;
   /** The textarea, so other parts of the page can focus it. */
   fieldRef?: Ref<HTMLTextAreaElement>;
+  /** Proponer can't be pressed, e.g. while our usage limit lasts. */
+  submitDisabled?: boolean;
 }
 
 /** «Lo que tienes»: the Ingredient List, its live counter and Proponer. */
@@ -18,6 +20,7 @@ export function IngredientListForm({
   onSubmit,
   message,
   fieldRef,
+  submitDisabled = false,
 }: IngredientListFormProps) {
   const fieldId = useId();
   const messageId = useId();
@@ -26,7 +29,7 @@ export function IngredientListForm({
 
   function submit(event: SyntheticEvent) {
     event.preventDefault();
-    onSubmit();
+    if (!submitDisabled) onSubmit();
   }
 
   return (
@@ -54,7 +57,9 @@ export function IngredientListForm({
           {message}
         </p>
       )}
-      <button type="submit">Proponer</button>
+      <button type="submit" disabled={submitDisabled}>
+        Proponer
+      </button>
     </form>
   );
 }

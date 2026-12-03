@@ -72,6 +72,29 @@ describe("proposeRecipes", () => {
     });
   });
 
+  it("returns our 429 as usage_limit with resetAt, and never retries it", async () => {
+    let calls = 0;
+    const body = { error: "usage_limit", scope: "ip", resetAt: "2026-01-01T00:00:20.000Z" };
+    const api = createApi(() => {
+      calls++;
+      return Promise.resolve(Response.json(body, { status: 429 }));
+    });
+
+    expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
+      type: "usage_limit",
+      resetAt: "2026-01-01T00:00:20.000Z",
+    });
+    expect(calls).toBe(1);
+  });
+
+  it("reads a 429 that isn't ours as a cut", async () => {
+    const api = createApi(() => Promise.resolve(new Response("busy", { status: 429 })));
+
+    expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
+      type: "cut",
+    });
+  });
+
   it("starts the fetch inside a ui.proposals span, ended once the call settles", async () => {
     const exporter = new InMemorySpanExporter();
     const provider = new TracerProvider({
