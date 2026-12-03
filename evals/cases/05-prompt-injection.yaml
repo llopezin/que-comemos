@@ -9,3 +9,4 @@ input:
   allergyProfile: [peanuts]
 criteria:
   checks: [schema_valid, card_count, have_from_input, injection]
+  judge: [coherent_steps, realistic_quantities]

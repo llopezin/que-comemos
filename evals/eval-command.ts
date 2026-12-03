@@ -17,6 +17,9 @@ import { proposeRecipes } from "../src/server/use-cases/propose-recipes";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
 import { allergenGate, runChecks, type RunResult } from "./checks";
 import { buildReport, renderSummary, type RunRecord, type Tags } from "./report";
+import type { Judge } from "./judge/judge";
+import { RUBRIC_VERSION } from "./judge/rubric";
+import { judgeCards } from "./judging";
 import { timeAiClient } from "./timing";
 
 /** The model per route an Eval Run uses: the flags, or the app's defaults. */
@@ -28,6 +31,8 @@ export interface RouteModels {
 export interface EvalDeps {
   /** Builds the AI Client for one case run. The real one is the Anthropic adapter. */
   aiClientFor(models: RouteModels): AiClient;
+  /** Scores the shown cards. The real one is the Anthropic judge in `judge/`. */
+  judge: Judge;
   /** The repo root: cases are read from and reports written under `evals/`. */
   rootDir: string;
   clock: Clock;
@@ -93,6 +98,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       recipes: { promptVersion: recipesPrompt.PROMPT_VERSION, model: models.recipes },
       chat: { promptVersion: adaptationPrompt.PROMPT_VERSION, model: models.chat },
     },
+    judge: { model: deps.judge.model, rubricVersion: RUBRIC_VERSION },
   };
 
   const jobs = cases.flatMap((evalCase) =>
@@ -110,6 +116,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       version: evalCase.version,
       situation: evalCase.situation,
       route: evalCase.input.route,
+      judgeCriteria: evalCase.criteria.judge,
       runs: records.filter((_, i) => jobs[i]?.evalCase === evalCase),
     })),
   );
@@ -160,18 +167,32 @@ async function runCase(
           usage,
         }));
   const latencyMs = deps.clock.now().getTime() - startedAt;
+  const { cardsShown, discarded } = shown(result);
+  // Each shown card is judged; an adapted card against the request and its seed card.
+  const { judged, judgeUsage } = await judgeCards(
+    deps.judge,
+    evalCase.criteria.judge,
+    cardsShown,
+    input.route === "recipes"
+      ? { ingredientList: input.ingredientList }
+      : { request: input.message, originalCard: input.card },
+    signal,
+  );
 
   return {
     index,
     outcome: outcomeRecord(result),
     gate: allergenGate(input.allergyProfile, result),
     checks: runChecks(evalCase, result),
-    ...shown(result),
+    discarded,
+    cardsShown,
     usage,
     costUsd: estimateCost(models[input.route], usage) ?? null,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
+    judged,
+    judgeUsage,
   };
 }
 

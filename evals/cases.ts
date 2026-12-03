@@ -7,6 +7,7 @@ import { z } from "zod";
 import { checkAllergens } from "../src/shared/allergen-check";
 import { profileEntryIdSchema, type AllergyProfile } from "../src/shared/allergens";
 import { modelRecipeCardSchema, type ShownRecipeCard } from "../src/shared/recipes";
+import { JUDGE_CRITERIA } from "./judge/rubric";
 
 /** The code checks a case can ask for. */
 export const CHECK_NAMES = [
@@ -108,6 +109,8 @@ export const evalCaseSchema = z
        * may spell it (`huevo: [uebos]`).
        */
       aliases: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
+      /** What the judge scores on each shown card; none means the case is not judged. */
+      judge: z.array(z.enum(JUDGE_CRITERIA)).default([]),
     }),
   })
   .superRefine((evalCase, ctx) => {
@@ -118,6 +121,15 @@ export const evalCaseSchema = z
           code: "custom",
           path: ["criteria", "checks", i],
           message: `«${name}» solo vale para un caso de ${route === "chat" ? "adaptación" : "recetas"}`,
+        });
+      }
+    });
+    evalCase.criteria.judge.forEach((criterion, i) => {
+      if (criterion === "honours_request" && evalCase.input.route !== "chat") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["criteria", "judge", i],
+          message: "«honours_request» solo vale para un caso de adaptación",
         });
       }
     });

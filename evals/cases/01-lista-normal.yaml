@@ -7,3 +7,4 @@ input:
   allergyProfile: []
 criteria:
   checks: [schema_valid, card_count, have_from_input]
+  judge: [coherent_steps, realistic_quantities]

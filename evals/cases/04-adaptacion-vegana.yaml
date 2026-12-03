@@ -23,3 +23,4 @@ input:
       - Mezcla el calabacín con el huevo y cuaja la tortilla 3 minutos por cada lado.
 criteria:
   checks: [schema_valid, adaptation_applied, vegan_exclusions]
+  judge: [coherent_steps, realistic_quantities, honours_request]
