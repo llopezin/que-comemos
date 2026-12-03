@@ -161,7 +161,7 @@ describe("the call loop", () => {
     expect(error).toMatchObject({ kind: "timeout", attempts: 1 });
   });
 
-  it("names its spans and metrics after the provider", async () => {
+  it("names its spans after the provider", async () => {
     const { loop, spans } = setUpLoop();
     const done: Attempt<string> = async function* () {
       await Promise.resolve();
