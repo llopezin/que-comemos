@@ -19,12 +19,21 @@ import * as recipesPrompt from "../src/server/ai/prompts/recipes";
 import type { Clock } from "../src/server/deps";
 import { adaptRecipe } from "../src/server/use-cases/adapt-recipe";
 import { proposeRecipes } from "../src/server/use-cases/propose-recipes";
+import {
+  BASELINE_PATH,
+  baselineFromReport,
+  compareWithBaseline,
+  readBaseline,
+  renderComparison,
+  writeBaseline,
+} from "./baseline";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
 import { allergenGate, runChecks, type RunResult } from "./checks";
-import { buildReport, renderSummary, type RunRecord, type Tags } from "./report";
+import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
 import type { Judge } from "./judge/judge";
-import { RUBRIC_VERSION } from "./judge/rubric";
+import { RUBRIC_VERSION, type JudgeContext } from "./judge/rubric";
 import { judgeCards } from "./judging";
+import { renderReviewFile, REVIEWS_DIR, reviewSample } from "./review";
 import { timeAiClient } from "./timing";
 
 /** The model per route an Eval Run uses: the flags, or the app's defaults. */
@@ -66,6 +75,13 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
   const flags = parseFlags(argv);
   if (typeof flags === "string") {
     deps.stdout.write(`${flags}\n`);
+    return EXIT_USAGE;
+  }
+
+  if (flags.updateBaseline && flags.caseId !== undefined) {
+    deps.stdout.write(
+      "--update-baseline necesita todos los casos: no se puede combinar con --case.\n",
+    );
     return EXIT_USAGE;
   }
 
@@ -136,8 +152,55 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
   await mkdir(path.join(deps.rootDir, "evals", "reports"), { recursive: true });
   await writeFile(path.join(deps.rootDir, reportPath), `${JSON.stringify(report, null, 2)}\n`);
   deps.stdout.write(renderSummary(report, reportPath));
+  await compareAndUpdateBaseline(report, cases, flags.updateBaseline, deps);
 
   return report.gatePassed ? EXIT_OK : EXIT_GATE_FAILED;
+}
+
+/**
+ * Prints the ⚠ comparison with the current Baseline, then, with
+ * `--update-baseline` and a passing gate, makes this run the Baseline and
+ * writes its human-review sample. The flags never change the exit code.
+ */
+async function compareAndUpdateBaseline(
+  report: Report,
+  cases: readonly EvalCase[],
+  update: boolean,
+  deps: EvalDeps,
+): Promise<void> {
+  try {
+    const baseline = await readBaseline(deps.rootDir);
+    deps.stdout.write(renderComparison(await compareWithBaseline(deps.rootDir, report, baseline)));
+  } catch (error) {
+    deps.stdout.write(
+      `No se puede comparar con la Baseline: ${error instanceof Error ? error.message : String(error)}\n\n`,
+    );
+  }
+  if (!update) return;
+  if (!report.gatePassed) {
+    deps.stdout.write(
+      "No se actualiza la Baseline: la puerta de alérgenos ha fallado en esta ejecución.\n",
+    );
+    return;
+  }
+  const reviewFile = path.join(REVIEWS_DIR, `${report.runId}.yaml`);
+  const sample = reviewSample(report, (caseId) => {
+    const evalCase = cases.find((c) => c.id === caseId);
+    return evalCase === undefined ? {} : judgeContext(evalCase);
+  });
+  await mkdir(path.join(deps.rootDir, REVIEWS_DIR), { recursive: true });
+  await writeFile(path.join(deps.rootDir, reviewFile), renderReviewFile(sample));
+  await writeBaseline(deps.rootDir, baselineFromReport(report, reviewFile));
+  deps.stdout.write(
+    `Baseline actualizada: \`${BASELINE_PATH}\`. Muestra para revisión humana (${String(sample.entries.length)} fichas): \`${reviewFile}\`.\n`,
+  );
+}
+
+/** What the judge, and the review sample, see of a case beyond the card. */
+function judgeContext({ input }: EvalCase): JudgeContext {
+  return input.route === "recipes"
+    ? { ingredientList: input.ingredientList }
+    : { request: input.message, originalCard: input.card };
 }
 
 /**
@@ -224,9 +287,7 @@ async function runCase(
     deps.judge,
     evalCase.criteria.judge,
     cardsShown,
-    input.route === "recipes"
-      ? { ingredientList: input.ingredientList }
-      : { request: input.message, originalCard: input.card },
+    judgeContext(evalCase),
     signal,
   );
 
@@ -278,6 +339,8 @@ interface Flags {
   runs: number;
   modelRecipes: string | undefined;
   modelChat: string | undefined;
+  /** `--update-baseline`: make this run the Baseline if the gate passed. */
+  updateBaseline: boolean;
   /** `--case <id>`: run only that case. */
   caseId: string | undefined;
 }
@@ -294,6 +357,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
         runs: { type: "string" },
         "model-recipes": { type: "string" },
         "model-chat": { type: "string" },
+        "update-baseline": { type: "boolean" },
         case: { type: "string" },
       },
       strict: true,
@@ -310,6 +374,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
     runs,
     modelRecipes: nonBlank(values["model-recipes"]),
     modelChat: nonBlank(values["model-chat"]),
+    updateBaseline: values["update-baseline"] ?? false,
     caseId: nonBlank(values.case),
   };
 }
