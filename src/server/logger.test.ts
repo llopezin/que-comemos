@@ -74,4 +74,34 @@ describe("createLogger", () => {
     for (const secret of ["secret-", "nested-"]) expect(text).not.toContain(secret);
     expect(JSON.parse(text)).toMatchObject({ msg: "proposal", ingredients: "[Redacted]" });
   });
+
+  it("redacts the chat request's card, window and message, top-level or in a body", () => {
+    const { logger, output } = captureLogger();
+
+    logger.info(
+      {
+        card: { name: "secret-card" },
+        window: [{ role: "person", text: "secret-window" }],
+        message: "secret-message",
+        body: {
+          card: { name: "nested-card" },
+          window: [{ role: "assistant", text: "nested-window" }],
+          message: "nested-message",
+        },
+      },
+      "adaptation",
+    );
+
+    const text = output();
+    for (const secret of ["secret-", "nested-"]) expect(text).not.toContain(secret);
+    expect(JSON.parse(text)).toMatchObject({ msg: "adaptation", message: "[Redacted]" });
+  });
+
+  it("keeps an error's message: only the chat request's message is redacted", () => {
+    const { logger, output } = captureLogger();
+
+    logger.error({ err: new Error("upstream closed") }, "request failed");
+
+    expect(JSON.parse(output())).toMatchObject({ err: { message: "upstream closed" } });
+  });
 });

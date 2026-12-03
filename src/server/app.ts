@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { ADAPTATIONS_PATH } from "../shared/adaptations";
 import { PROPOSALS_PATH } from "../shared/proposals";
 import { OTEL_PROXY_PREFIX } from "../shared/telemetry";
 import type { AppDeps } from "./deps";
@@ -6,6 +7,7 @@ import { otelProxy } from "./otel-proxy";
 import { createTokenBucketLimiter } from "./limiter";
 import { personCookie } from "./person-cookie";
 import { requestTelemetry } from "./request-telemetry";
+import { adaptationsRoute } from "./routes/adaptations";
 import { proposalsRoute } from "./routes/proposals";
 
 export function createApp(deps: AppDeps) {
@@ -18,6 +20,7 @@ export function createApp(deps: AppDeps) {
   app.use("/api/*", personCookie());
   app.get("/api/health", (c) => c.json({ status: "ok" }));
   app.route(PROPOSALS_PATH, proposalsRoute(deps, limits));
+  app.route(ADAPTATIONS_PATH, adaptationsRoute(deps, limits));
   app.route(
     OTEL_PROXY_PREFIX,
     otelProxy({ otlpEndpoint: deps.config.otlpEndpoint, fetch: deps.fetch, logger: deps.logger }),

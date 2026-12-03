@@ -1,4 +1,5 @@
-import type { ProposalsOutcome } from "./api";
+import type { AllergyProfile } from "../shared/allergens";
+import type { Api, ProposalsOutcome } from "./api";
 import { FailureBanner } from "./FailureBanner";
 import { Loading } from "./Loading";
 import { ProposalBrowser } from "./ProposalBrowser";
@@ -12,17 +13,35 @@ export interface ProposalsViewProps {
   onRetry: () => void;
   /** The empty state's action: takes the Person back to the Ingredient List. */
   onEditList: () => void;
+  /** For the Adaptation Chat on an opened card. */
+  api: Api;
+  allergies: AllergyProfile;
 }
 
 /** The main area's proposals: what the last request ended in. */
-export function ProposalsView({ state, onStop, onRetry, onEditList }: ProposalsViewProps) {
+export function ProposalsView({
+  state,
+  onStop,
+  onRetry,
+  onEditList,
+  api,
+  allergies,
+}: ProposalsViewProps) {
   switch (state.status) {
     case "idle":
       return null;
     case "loading":
       return <Loading key={state.request} onStop={onStop} />;
     case "settled":
-      return <Outcome outcome={state.outcome} onRetry={onRetry} onEditList={onEditList} />;
+      return (
+        <Outcome
+          outcome={state.outcome}
+          onRetry={onRetry}
+          onEditList={onEditList}
+          api={api}
+          allergies={allergies}
+        />
+      );
   }
 }
 
@@ -30,17 +49,21 @@ function Outcome({
   outcome,
   onRetry,
   onEditList,
+  api,
+  allergies,
 }: {
   outcome: ProposalsOutcome;
   onRetry: () => void;
   onEditList: () => void;
+  api: Api;
+  allergies: AllergyProfile;
 }) {
   switch (outcome.type) {
     case "result":
       return (
         <>
           {outcome.discarded > 0 && <DiscardNotice discarded={outcome.discarded} />}
-          <ProposalBrowser cards={outcome.cards} />
+          <ProposalBrowser cards={outcome.cards} api={api} allergies={allergies} />
         </>
       );
     case "no_safe_recipes":
