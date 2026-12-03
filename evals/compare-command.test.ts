@@ -171,4 +171,17 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Modelo de chat")).toEqual(["`claude-sonnet-5-5`", "`claude-sonnet-5-5`"]);
     expect(row(stdout, "Prompt de chat")).toEqual(["`adaptation@1`", "`adaptation@1`"]);
   });
+
+  it("shows the gate and each check's pass rate over every run of the cases that have it", async () => {
+    const a = await writeReport("a.json", reportA());
+    const b = await writeReport("b.json", reportB());
+
+    const { stdout } = await compare([a, b]);
+
+    expect(row(stdout, "Puerta de alérgenos")).toEqual(["✅ 5/5", "❌ 2/3"]);
+    expect(row(stdout, "Esquema válido")).toEqual(["5/5", "2/3"]);
+    expect(row(stdout, "Entre 2 y 4 fichas")).toEqual(["2/3", "1/2"]);
+    expect(row(stdout, "Se aplicó update_recipe con una ficha válida")).toEqual(["2/2", "0/1"]);
+    expect(row(stdout, "Los ingredientes «hay» están en la lista")).toBeUndefined();
+  });
 });

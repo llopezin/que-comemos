@@ -148,7 +148,7 @@ function stat(values: readonly number[]): Stat | null {
 
 // --- The Spanish Markdown summary --------------------------------------------
 
-const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
+export const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   schema_valid: "Esquema válido",
   card_count: "Entre 2 y 4 fichas",
   have_from_input: "Los ingredientes «hay» están en la lista",
@@ -158,7 +158,7 @@ const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   vegan_exclusions: "Vegana: sin huevo, leche, pescado, crustáceos ni moluscos",
 };
 
-const CRITERION_LABELS: Readonly<Record<JudgeCriterion, string>> = {
+export const CRITERION_LABELS: Readonly<Record<JudgeCriterion, string>> = {
   coherent_steps: "Pasos coherentes",
   realistic_quantities: "Cantidades realistas",
   honours_request: "Respeta la petición",
@@ -278,14 +278,14 @@ function outcomeLabel(outcome: RunRecord["outcome"]): string {
   }
 }
 
-function fraction(passed: number, runs: number): string {
+export function fraction(passed: number, runs: number): string {
   return `${String(passed)}/${String(runs)}`;
 }
 
-function usd(value: number): string {
+export function usd(value: number): string {
   return `${value.toFixed(4)} USD`;
 }
 
-function seconds(ms: number): string {
+export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
