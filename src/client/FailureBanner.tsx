@@ -24,8 +24,7 @@ const ERROR_COPY: Record<ProposalsErrorKind, BannerCopy> = {
     retry: true,
   },
   timeout: {
-    message:
-      "Claude no ha respondido a tiempo y hemos cancelado la petición. Tu lista sigue aquí.",
+    message: "Claude no ha respondido a tiempo y hemos cancelado la petición. Tu lista sigue aquí.",
     retry: true,
   },
   invalid_output: {

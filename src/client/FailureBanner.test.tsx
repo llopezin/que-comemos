@@ -3,12 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp, type RenderAppOptions } from "../../test/support/render-app";
-import {
-  aiClientFailure,
-  invalidTwice,
-  refusal,
-  success,
-} from "../../test/support/scenarios";
+import { aiClientFailure, invalidTwice, refusal, success } from "../../test/support/scenarios";
 import { MissingApiKeyError } from "../server/ai-client-factory";
 import { PROPOSALS_PATH } from "../shared/proposals";
 
@@ -49,7 +44,10 @@ async function findBanner(text: string): Promise<HTMLElement> {
 }
 
 /** Fails only the proposals POST, `times` times, and passes everything else on. */
-function failProposals(times: number, answer: () => Promise<Response>): RenderAppOptions["network"] {
+function failProposals(
+  times: number,
+  answer: () => Promise<Response>,
+): RenderAppOptions["network"] {
   let failed = 0;
   return (request, forward) => {
     if (request.method === "POST" && new URL(request.url).pathname === PROPOSALS_PATH) {
@@ -97,9 +95,9 @@ describe("the red banner, with Reintentar (rows 3, 4 and 6)", () => {
     await user.click(within(banner).getByRole("button", { name: "Reintentar" }));
 
     await screen.findByRole("list", { name: "Propuestas" });
-    expect(ai.calls.map((call) => call.input.ingredientList)).toEqual([
-      LIST,
-      `${LIST}, arroz`,
+    expect(ai.calls).toMatchObject([
+      { input: { ingredientList: LIST } },
+      { input: { ingredientList: `${LIST}, arroz` } },
     ]);
     expect(screen.queryByText(OVERLOADED)).toBeNull();
     expect(list().value).toBe(`${LIST}, arroz`);
@@ -161,8 +159,7 @@ describe("the generic red banner", () => {
   it.each([
     [
       "the stream closes with no terminal event",
-      () =>
-        Promise.resolve(new Response("", { headers: { "content-type": "text/event-stream" } })),
+      () => Promise.resolve(new Response("", { headers: { "content-type": "text/event-stream" } })),
     ],
     [
       "the server fails without SSE",

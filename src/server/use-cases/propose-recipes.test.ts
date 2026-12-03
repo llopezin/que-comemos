@@ -48,8 +48,13 @@ async function counterSum(metrics: TestMetrics, name: string): Promise<number> {
   const points = resourceMetrics.scopeMetrics
     .flatMap((scope) => scope.metrics)
     .filter((metric) => metric.descriptor.name === name)
-    .flatMap((metric) => metric.dataPoints);
-  return points.reduce((sum, point) => sum + (point.value as number), 0);
+    .flatMap((metric): readonly { value: unknown }[] => metric.dataPoints);
+  let sum = 0;
+  for (const point of points) {
+    const value: unknown = point.value;
+    if (typeof value === "number") sum += value;
+  }
+  return sum;
 }
 
 describe("proposeRecipes, success (row 1)", () => {
@@ -181,7 +186,7 @@ describe("proposeRecipes, refusal and empty answers (row 8)", () => {
   it("ends a refusal on the correction call in refusal", async () => {
     const { proposal } = await run({
       ...invalidTwice,
-      scripts: [invalidTwice.scripts[0], ...refusal.scripts],
+      scripts: [...invalidTwice.scripts.slice(0, 1), ...refusal.scripts],
     });
 
     expect(proposal.outcome).toEqual({ type: "error", kind: "refusal" });
