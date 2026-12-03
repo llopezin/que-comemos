@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createFakeAiClient, done, output } from "../../../test/support/fake-ai-client";
+import { createFakeAiClient, done, fail, output } from "../../../test/support/fake-ai-client";
 import { createTestMetrics, type TestMetrics } from "../../../test/support/metrics";
 import {
   cards,
@@ -190,5 +190,26 @@ describe("proposeRecipes, refusal and empty answers (row 8)", () => {
     });
 
     expect(proposal.outcome).toEqual({ type: "error", kind: "refusal" });
+  });
+});
+
+describe("proposeRecipes, AI Client failures (rows 2, 3 and 4)", () => {
+  it("returns the AI Client's failure kind with the raw outputs and usage so far", async () => {
+    const { proposal } = await run({
+      ...invalidTwice,
+      scripts: [[output({ cards: [] }), done({ usage })], [fail("overloaded", { usage })]],
+    });
+
+    expect(proposal).toEqual({
+      outcome: { type: "ai_client_error", kind: "overloaded" },
+      rawOutputs: [{ cards: [] }],
+      usage: { ...usage, inputTokens: 1800, outputTokens: 2400, cacheReadInputTokens: 1400 },
+    });
+  });
+
+  it("returns aborted when the call was aborted", async () => {
+    const { proposal } = await run({ ...success, scripts: [[fail("aborted")]] });
+
+    expect(proposal.outcome).toEqual({ type: "aborted" });
   });
 });
