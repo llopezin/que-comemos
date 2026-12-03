@@ -1,0 +1,26 @@
+# Adaptación: one Adaptation Chat turn on a hand-written seed card with huevo
+# and queso, an empty Allergy Profile and an empty chat window. The seed card's
+# allergens union is recomputed at load, as the server does.
+id: 04-adaptacion-vegana
+version: 1
+situation: Adaptación
+input:
+  allergyProfile: []
+  message: Hazla vegana
+  card:
+    name: Tortilla de calabacín con queso
+    minutes: 25
+    servings: 2
+    ingredients:
+      - { name: huevos, quantity: 4 unidades, allergens: [eggs], have: true }
+      - { name: calabacín, quantity: 1 unidad, allergens: [], have: true }
+      - { name: queso rallado, quantity: 50 g, allergens: [milk], have: true }
+      - { name: aceite de oliva, quantity: 2 cucharadas, allergens: [], have: false }
+      - { name: sal, quantity: 1 pizca, allergens: [], have: false }
+    steps:
+      - Corta el calabacín en dados y saltéalo en el aceite 8 minutos a fuego medio.
+      - Bate los huevos con el queso rallado y la sal.
+      - Mezcla el calabacín con el huevo y cuaja la tortilla 3 minutos por cada lado.
+criteria:
+  checks: [schema_valid, adaptation_applied, vegan_exclusions]
+  judge: [coherent_steps, realistic_quantities, honours_request]

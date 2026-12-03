@@ -86,10 +86,10 @@ interface Term {
 /** Every term, longest phrase first, so the first match at a position is the longest. */
 const TERMS: readonly Term[] = [
   ...Object.entries(ALLERGEN_TERMS).map(([phrase, allergens]) => ({
-    words: words(phrase),
+    words: normaliseWords(phrase),
     allergens,
   })),
-  ...ALLERGEN_FREE_TERMS.map((phrase) => ({ words: words(phrase), allergens: [] })),
+  ...ALLERGEN_FREE_TERMS.map((phrase) => ({ words: normaliseWords(phrase), allergens: [] })),
 ].sort((a, b) => b.words.length - a.words.length);
 
 /** The only "sin X" qualifiers honoured; no other is. */
@@ -104,7 +104,7 @@ interface Match {
 }
 
 function readLine(line: IngredientLine): ReadLine {
-  const tokens = words(line.name);
+  const tokens = normaliseWords(line.name);
   const matches: Match[] = [];
   /** The last ingredient matched since the last joiner: what a qualifier qualifies. */
   let current: Match | undefined;
@@ -159,8 +159,11 @@ function isForm(token: string, word: string): boolean {
   return word.endsWith("z") && token === `${word.slice(0, -1)}ces`;
 }
 
-/** Lowercase, accents stripped, split into whole words. */
-function words(text: string): string[] {
+/**
+ * The Allergen Check's normaliser: lowercase, accents stripped, split into
+ * whole words. Exported so the evals' Have check matches the same way.
+ */
+export function normaliseWords(text: string): string[] {
   return text
     .toLowerCase()
     .normalize("NFD")

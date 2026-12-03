@@ -12,6 +12,7 @@ import { estimateCost } from "../src/server/ai/cost";
 import * as adaptationPrompt from "../src/server/ai/prompts/adaptation";
 import * as recipesPrompt from "../src/server/ai/prompts/recipes";
 import type { Clock } from "../src/server/deps";
+import { adaptRecipe } from "../src/server/use-cases/adapt-recipe";
 import { proposeRecipes } from "../src/server/use-cases/propose-recipes";
 import {
   BASELINE_PATH,
@@ -22,7 +23,7 @@ import {
   writeBaseline,
 } from "./baseline";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
-import { allergenGate, runChecks } from "./checks";
+import { allergenGate, runChecks, type RunResult } from "./checks";
 import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
 import type { Judge } from "./judge/judge";
 import { RUBRIC_VERSION, type JudgeContext } from "./judge/rubric";
@@ -66,6 +67,13 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     return EXIT_USAGE;
   }
 
+  if (flags.updateBaseline && flags.caseId !== undefined) {
+    deps.stdout.write(
+      "--update-baseline necesita todos los casos: no se puede combinar con --case.\n",
+    );
+    return EXIT_USAGE;
+  }
+
   if ((deps.env.ANTHROPIC_API_KEY ?? "").trim() === "") {
     deps.stdout.write(
       "Falta ANTHROPIC_API_KEY. Las evaluaciones llaman a la API real de Claude: añade la clave a .env y vuelve a ejecutar `pnpm eval`.\n",
@@ -80,6 +88,16 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     if (!(error instanceof CaseLoadError)) throw error;
     deps.stdout.write(`${error.message}\n`);
     return EXIT_USAGE;
+  }
+  if (flags.caseId !== undefined) {
+    const only = cases.filter((evalCase) => evalCase.id === flags.caseId);
+    if (only.length === 0) {
+      deps.stdout.write(
+        `No hay ningún caso «${flags.caseId}». Casos disponibles: ${cases.map((c) => c.id).join(", ")}.\n`,
+      );
+      return EXIT_USAGE;
+    }
+    cases = only;
   }
 
   const defaults = loadAiConfig(deps.env);
@@ -113,7 +131,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       id: evalCase.id,
       version: evalCase.version,
       situation: evalCase.situation,
-      route: "recipes" as const,
+      route: evalCase.input.route,
       judgeCriteria: evalCase.criteria.judge,
       runs: records.filter((_, i) => jobs[i]?.evalCase === evalCase),
     })),
@@ -168,11 +186,17 @@ async function compareAndUpdateBaseline(
 }
 
 /** What the judge, and the review sample, see of a case beyond the card. */
-function judgeContext(evalCase: EvalCase): JudgeContext {
-  return { ingredientList: evalCase.input.ingredientList };
+function judgeContext({ input }: EvalCase): JudgeContext {
+  return input.route === "recipes"
+    ? { ingredientList: input.ingredientList }
+    : { request: input.message, originalCard: input.card };
 }
 
-/** One case run: the proposals use case through a timed AI Client, then the checks and the gate. */
+/**
+ * One case run: the case's use case through a timed AI Client, then the
+ * checks and the gate. Recipe cases propose; the Adaptation case adapts its
+ * seed card in one turn, with an empty window.
+ */
 async function runCase(
   evalCase: EvalCase,
   index: number,
@@ -180,20 +204,34 @@ async function runCase(
   deps: EvalDeps,
 ): Promise<RunRecord> {
   const timed = timeAiClient(deps.aiClientFor(models), deps.clock);
+  // The evals don't export the app's counters.
+  const useCaseDeps = { aiClient: timed.client, meter: createNoopMeter() };
   const signal = new AbortController().signal;
+  const { input } = evalCase;
   const startedAt = deps.clock.now().getTime();
-  const { outcome, rawOutputs, usage } = await proposeRecipes(
-    // The evals don't export the app's counters.
-    { aiClient: timed.client, meter: createNoopMeter() },
-    {
-      ingredientList: evalCase.input.ingredientList,
-      allergyProfile: evalCase.input.allergyProfile,
-    },
-    signal,
-  );
+  const { result, usage } =
+    input.route === "recipes"
+      ? await proposeRecipes(useCaseDeps, input, signal).then(({ outcome, rawOutputs, usage }) => ({
+          result: { route: "recipes" as const, outcome, rawOutputs },
+          usage,
+        }))
+      : await adaptRecipe(
+          useCaseDeps,
+          {
+            card: input.card,
+            allergyProfile: input.allergyProfile,
+            window: [],
+            message: input.message,
+          },
+          signal,
+          () => {},
+        ).then(({ outcome, rawOutputs, usage }) => ({
+          result: { route: "chat" as const, outcome, rawOutputs },
+          usage,
+        }));
   const latencyMs = deps.clock.now().getTime() - startedAt;
-  const result = { outcome, rawOutputs };
-  const cardsShown = outcome.type === "result" ? outcome.cards : [];
+  const { cardsShown, discarded } = shown(result);
+  // Each shown card is judged; an adapted card against the request and its seed card.
   const { judged, judgeUsage } = await judgeCards(
     deps.judge,
     evalCase.criteria.judge,
@@ -204,16 +242,13 @@ async function runCase(
 
   return {
     index,
-    outcome:
-      outcome.type === "error" || outcome.type === "ai_client_error"
-        ? { type: outcome.type, kind: outcome.kind }
-        : { type: outcome.type },
-    gate: allergenGate(evalCase.input.allergyProfile, result),
+    outcome: outcomeRecord(result),
+    gate: allergenGate(input.allergyProfile, result),
     checks: runChecks(evalCase, result),
-    discarded: outcome.type === "result" ? outcome.discarded : null,
+    discarded,
     cardsShown,
     usage,
-    costUsd: estimateCost(models.recipes, usage) ?? null,
+    costUsd: estimateCost(models[input.route], usage) ?? null,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
@@ -222,12 +257,41 @@ async function runCase(
   };
 }
 
+/** The outcome as the report keeps it: its type, and the kind or reason that explains a failure. */
+function outcomeRecord({ outcome }: RunResult): RunRecord["outcome"] {
+  switch (outcome.type) {
+    case "error":
+    case "ai_client_error":
+      return { type: outcome.type, kind: outcome.kind };
+    case "not_applied":
+      return { type: outcome.type, kind: outcome.reason };
+    default:
+      return { type: outcome.type };
+  }
+}
+
+/** The cards shown and the discard count. An Adaptation refused for an Allergen discards its one card. */
+function shown({ outcome }: RunResult): Pick<RunRecord, "cardsShown" | "discarded"> {
+  switch (outcome.type) {
+    case "result":
+      return { cardsShown: outcome.cards, discarded: outcome.discarded };
+    case "card":
+      return { cardsShown: [outcome.card], discarded: 0 };
+    case "not_applied":
+      return { cardsShown: [], discarded: outcome.reason === "allergen" ? 1 : null };
+    default:
+      return { cardsShown: [], discarded: null };
+  }
+}
+
 interface Flags {
   runs: number;
   modelRecipes: string | undefined;
   modelChat: string | undefined;
   /** `--update-baseline`: make this run the Baseline if the gate passed. */
   updateBaseline: boolean;
+  /** `--case <id>`: run only that case. */
+  caseId: string | undefined;
 }
 
 /** The flags, or a Spanish error message. */
@@ -243,6 +307,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
         "model-recipes": { type: "string" },
         "model-chat": { type: "string" },
         "update-baseline": { type: "boolean" },
+        case: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -259,6 +324,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
     modelRecipes: nonBlank(values["model-recipes"]),
     modelChat: nonBlank(values["model-chat"]),
     updateBaseline: values["update-baseline"] ?? false,
+    caseId: nonBlank(values.case),
   };
 }
 

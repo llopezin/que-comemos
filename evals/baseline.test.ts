@@ -13,6 +13,8 @@ import {
   done,
   fail,
   output,
+  outputStarted,
+  text,
   type Script,
 } from "../test/support/fake-ai-client";
 import { cards } from "../test/support/scenarios";
@@ -42,6 +44,26 @@ input:
   allergyProfile: [peanuts]
 criteria:
   checks: [schema_valid, card_count]
+`;
+
+const adaptacionVegana = `id: 04-adaptacion-vegana
+version: 1
+situation: Adaptación
+input:
+  allergyProfile: []
+  message: Hazla vegana
+  card:
+    name: Tortilla de calabacín con queso
+    minutes: 25
+    servings: 2
+    ingredients:
+      - { name: huevos, quantity: 4 unidades, allergens: [eggs], have: true }
+      - { name: calabacín, quantity: 1 unidad, allergens: [], have: true }
+    steps:
+      - Bate los huevos y cuaja la tortilla con el calabacín.
+criteria:
+  checks: [adaptation_applied]
+  judge: [coherent_steps, honours_request]
 `;
 
 const usage = (inputTokens: number, outputTokens: number): Usage => ({
@@ -224,6 +246,15 @@ describe("pnpm eval --update-baseline", () => {
     expect(await exists(reviewPath(RUN_ID))).toBe(false);
     // The report is still written.
     expect(await exists(path.join(rootDir, "evals", "reports", `${RUN_ID}.json`))).toBe(true);
+  });
+
+  it("refuses with --case: a partial run can't become the Baseline", async () => {
+    const h = await harness({ runs: [[safeScript()]] });
+
+    expect(await settle(["--update-baseline", "--case", "01-lista-normal"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--update-baseline necesita todos los casos");
+    expect(await exists(baselinePath())).toBe(false);
   });
 
   it("leaves the Baseline alone without the flag", async () => {
@@ -619,6 +650,33 @@ describe("the human-review sample", () => {
     vi.setSystemTime(new Date("2026-12-04T08:00:00.000Z"));
     await settle([], again.deps);
     expect(again.stdout()).toContain(`revisión humana pendiente: \`evals/reviews/${RUN_ID}.yaml\``);
+  });
+
+  it("gives an adapted card the request and the seed card as its context", async () => {
+    const vegana = {
+      name: "Tortilla vegana de calabacín",
+      minutes: 20,
+      servings: 2,
+      ingredients: [{ name: "Harina de garbanzo", quantity: "100 g", allergens: [], have: false }],
+      steps: ["Mezcla la harina con agua y cuaja la tortilla."],
+    };
+    const h = await harness({
+      cases: { "04-adaptacion-vegana.yaml": adaptacionVegana },
+      runs: [[[delay(1000), text("Hecha vegana."), outputStarted(), output(vegana), done()]]],
+    });
+
+    expect(await settle(["--runs", "1", "--update-baseline"], h.deps)).toBe(0);
+
+    const [entry] = (parse(await readFile(reviewPath(RUN_ID), "utf8")) as ReviewFileData).entries;
+    expect(entry).toMatchObject({
+      caseId: "04-adaptacion-vegana",
+      card: { name: "Tortilla vegana de calabacín" },
+      context: {
+        request: "Hazla vegana",
+        originalCard: { name: "Tortilla de calabacín con queso" },
+      },
+      human: { scores: { coherent_steps: null, honours_request: null } },
+    });
   });
 
   it("is the same for the same runId", async () => {
