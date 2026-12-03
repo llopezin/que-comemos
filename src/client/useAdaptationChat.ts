@@ -141,7 +141,7 @@ export function useAdaptationChat(
         // Whatever the outcome, the card is no longer on its way.
         setPending(false);
         switch (outcome.type) {
-          case "done_text":
+          case "text_only":
             updateReply(replyId, (reply) => ({ ...reply, status: "complete" }));
             return;
           case "card":

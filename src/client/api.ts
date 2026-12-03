@@ -17,6 +17,7 @@ import {
   ADAPTATIONS_PATH,
   adaptationsEventSchema,
   adaptationsValidationErrorSchema,
+  type AdaptationLiveEvent,
   type AdaptationsErrorKind,
   type AdaptationsRequest,
   type AdaptationsValidationError,
@@ -51,9 +52,6 @@ export type ProposalsOutcome =
   /** The caller's signal aborted it (Detener). */
   | { type: "aborted" };
 
-/** What an Adaptation Chat turn passes on while it streams. */
-export type AdaptationLiveEvent = { type: "text"; delta: string } | { type: "card_pending" };
-
 /** Everything a chat turn can end in. Never thrown: every case is a value. */
 export type AdaptationsOutcome =
   /** A new card came before `done`. */
@@ -61,7 +59,7 @@ export type AdaptationsOutcome =
   /** The Adaptation was refused before `done`; the card stays. */
   | ({ type: "not_applied" } & NotAppliedEventData)
   /** `done` with text only: the card doesn't change. */
-  | { type: "done_text" }
+  | { type: "text_only" }
   /** The terminal `error` event. */
   | { type: "error"; kind: AdaptationsErrorKind }
   /** Our 400. */
@@ -159,7 +157,7 @@ export function createApi(fetch: Fetch = browserFetch, tracer: Tracer = webTrace
 const SETTLED_ADAPTATIONS: ReadonlySet<AdaptationsOutcome["type"]> = new Set([
   "card",
   "not_applied",
-  "done_text",
+  "text_only",
   "aborted",
 ]);
 
@@ -190,7 +188,7 @@ async function readAdaptation(
   if (response.status !== 200 || response.body === null) return { type: "cut" };
 
   /** A `card` or `not_applied` event, which `done` then settles. */
-  let result: AdaptationsOutcome = { type: "done_text" };
+  let result: AdaptationsOutcome = { type: "text_only" };
   try {
     for await (const frame of readSseFrames(response.body)) {
       if (signal.aborted) break;

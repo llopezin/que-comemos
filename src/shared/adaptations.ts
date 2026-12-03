@@ -55,6 +55,12 @@ export const adaptationsValidationErrorSchema = z.discriminatedUnion("field", [
 
 export type AdaptationsValidationError = z.infer<typeof adaptationsValidationErrorSchema>;
 
+/**
+ * What an Adaptation Chat turn passes on live, before its outcome: the use
+ * case emits these, and the client sees them as the SSE events arrive.
+ */
+export type AdaptationLiveEvent = { type: "text"; delta: string } | { type: "card_pending" };
+
 // --- The stream --------------------------------------------------------------
 // Every turn ends with exactly one `done` or one `error`, except a cut or an
 // abort, which closes with nothing. `card` and `not_applied` come before

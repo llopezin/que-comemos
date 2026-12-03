@@ -13,7 +13,8 @@ import { testDeps } from "../../test/support/server-deps";
 import { createApp } from "../server/app";
 import { MissingApiKeyError } from "../server/ai-client-factory";
 import type { AdaptationsRequest } from "../shared/adaptations";
-import { createApi, type AdaptationLiveEvent, type Fetch } from "./api";
+import type { AdaptationLiveEvent } from "../shared/adaptations";
+import { createApi, type Fetch } from "./api";
 
 const request: AdaptationsRequest = {
   card: chatTextOnly.card,
@@ -59,13 +60,13 @@ function setup(fetch: Fetch) {
 }
 
 describe("api.adaptRecipe", () => {
-  it("passes each text delta on and resolves to done_text, in a ui.adaptation span", async () => {
+  it("passes each text delta on and resolves to text_only, in a ui.adaptation span", async () => {
     const { fetch } = inProcess(chatTextOnly.scripts);
     const { api, events, onEvent, spans } = setup(fetch);
 
     const outcome = await api.adaptRecipe(request, new AbortController().signal, onEvent);
 
-    expect(outcome).toEqual({ type: "done_text" });
+    expect(outcome).toEqual({ type: "text_only" });
     expect(events).toEqual([
       { type: "text", delta: "Sí, " },
       { type: "text", delta: "puedes congelarla " },

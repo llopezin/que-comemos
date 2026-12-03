@@ -5,6 +5,7 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
   adaptationsRequestSchema,
+  type AdaptationLiveEvent,
   type AdaptationsErrorKind,
   type AdaptationsEvent,
   type AdaptationsValidationError,
@@ -19,7 +20,6 @@ import type { AppDeps } from "../deps";
 import type { RouteLimits } from "../limiter";
 import {
   adaptRecipe,
-  type AdaptationEvent,
   type AdaptationOutcome,
   type AdaptRecipeRequest,
 } from "../use-cases/adapt-recipe";
@@ -83,7 +83,7 @@ export function adaptationsRoute(deps: AppDeps, { ipFloor }: RouteLimits) {
   return route;
 }
 
-function liveEvent(event: AdaptationEvent): AdaptationsEvent {
+function liveEvent(event: AdaptationLiveEvent): AdaptationsEvent {
   switch (event.type) {
     case "text":
       return { event: "text", data: { delta: event.delta } };

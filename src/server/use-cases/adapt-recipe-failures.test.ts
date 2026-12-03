@@ -17,11 +17,12 @@ import {
   chatTextOnly,
   type ChatScenario,
 } from "../../../test/support/scenarios";
-import { adaptRecipe, type AdaptationEvent } from "./adapt-recipe";
+import type { AdaptationLiveEvent } from "../../shared/adaptations";
+import { adaptRecipe } from "./adapt-recipe";
 
 async function run(scenario: ChatScenario) {
   const aiClient = createFakeAiClient(scenario.scripts);
-  const events: AdaptationEvent[] = [];
+  const events: AdaptationLiveEvent[] = [];
   const adaptation = await adaptRecipe(
     { aiClient, meter: createTestMetrics().meterProvider.getMeter("test") },
     {

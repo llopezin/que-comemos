@@ -3,6 +3,7 @@
 // every AI call for evals, as proposeRecipes does.
 import type { Meter } from "@opentelemetry/api";
 import { checkAllergens } from "../../shared/allergen-check";
+import type { AdaptationLiveEvent } from "../../shared/adaptations";
 import type { AllergenId, AllergyProfile } from "../../shared/allergens";
 import type { ChatWindow } from "../../shared/chat-window";
 import { modelRecipeCardSchema, type ShownRecipeCard } from "../../shared/recipes";
@@ -36,9 +37,6 @@ export interface AdaptRecipeRequest {
   message: string;
 }
 
-/** What the use case emits live, before its outcome. Only the first AI call's events. */
-export type AdaptationEvent = { type: "text"; delta: string } | { type: "card_pending" };
-
 /** What the turn ends in. The route maps each to its closing SSE events. */
 export type AdaptationOutcome =
   /** A validated, checked card with its full `allergens` union. */
@@ -61,15 +59,16 @@ export type AdaptationOutcome =
 
 export type Adaptation = Logged<AdaptationOutcome>;
 
+/** Emits only the first AI call's live events: a correction call's are dropped. */
 export async function adaptRecipe(
   deps: AdaptRecipeDeps,
   request: AdaptRecipeRequest,
   signal: AbortSignal,
-  onEvent: (event: AdaptationEvent) => void,
+  onEvent: (event: AdaptationLiveEvent) => void,
 ): Promise<Adaptation> {
   const calls = createCallLog<AdaptationOutcome>(signal);
   let emitted = false;
-  const emit = (event: AdaptationEvent) => {
+  const emit = (event: AdaptationLiveEvent) => {
     emitted = true;
     onEvent(event);
   };
@@ -88,7 +87,7 @@ async function adapt(
   counters: Counters,
   request: AdaptRecipeRequest,
   signal: AbortSignal,
-  emit: (event: AdaptationEvent) => void,
+  emit: (event: AdaptationLiveEvent) => void,
 ): Promise<Adaptation> {
   const input: AdaptRecipeInput = {
     card: request.card,

@@ -19,7 +19,8 @@ import {
   unsafeCards,
   type ChatScenario,
 } from "../../../test/support/scenarios";
-import { adaptRecipe, type AdaptationEvent } from "./adapt-recipe";
+import type { AdaptationLiveEvent } from "../../shared/adaptations";
+import { adaptRecipe } from "./adapt-recipe";
 
 const usage = {
   inputTokens: 1200,
@@ -32,7 +33,7 @@ function start(scenario: ChatScenario, signal = new AbortController().signal) {
   const aiClient = createFakeAiClient(scenario.scripts);
   const metrics = createTestMetrics();
   const { meterProvider } = metrics;
-  const events: AdaptationEvent[] = [];
+  const events: AdaptationLiveEvent[] = [];
   const pending = adaptRecipe(
     { aiClient, meter: meterProvider.getMeter("test") },
     {
