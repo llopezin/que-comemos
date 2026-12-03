@@ -35,9 +35,15 @@ export function RecipeWorkbench({ api, card, allergies }: RecipeWorkbenchProps) 
   );
 }
 
-/** The Allergens' labels mid-sentence: «cacahuetes», «huevo y leche». */
+/**
+ * How an Allergen reads mid-sentence in the chat's copy: the lowercased label,
+ * but «contiene cacahuete», as the state → UI table (#8) words it.
+ */
+const MID_SENTENCE: Partial<Record<AllergenId, string>> = { peanuts: "cacahuete" };
+
+/** The Allergens mid-sentence: «cacahuete», «huevo y leche». */
 function allergenList(ids: readonly AllergenId[]): string {
-  const labels = ids.map((id) => ALLERGEN_LABELS[id].toLowerCase());
+  const labels = ids.map((id) => MID_SENTENCE[id] ?? ALLERGEN_LABELS[id].toLowerCase());
   const last = labels.pop();
   return labels.length === 0 ? (last ?? "") : `${labels.join(", ")} y ${String(last)}`;
 }

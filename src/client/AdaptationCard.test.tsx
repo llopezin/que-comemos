@@ -112,7 +112,7 @@ describe("a change that isn't applied (rows 6 and 7)", () => {
     await sendMessage(person, chatInjection.message);
 
     const refusal = await within(chat()).findByText(
-      "No he aplicado el cambio: la nueva versión contiene cacahuetes, que está en tu perfil.",
+      "No he aplicado el cambio: la nueva versión contiene cacahuete, que está en tu perfil.",
     );
     expect(refusal.classList.contains("chat-app-danger")).toBe(true);
     expect(within(chat()).queryByRole("button", { name: "Reintentar" })).toBeNull();
@@ -198,5 +198,31 @@ describe("a profile change that makes the open card conflict (row 7)", () => {
 
     expect(within(panel()).queryByText(NOTICE)).toBeNull();
     within(panel()).getByRole("heading", { name: "Pasos" });
+  });
+
+  it("names a peanut conflict as the state table words it", async () => {
+    const satay = {
+      ...patatasALoPobre,
+      name: "Pollo satay",
+      ingredients: [
+        {
+          name: "crema de cacahuete",
+          quantity: "60 g",
+          allergens: ["peanuts" as const],
+          have: false,
+        },
+      ],
+    };
+    const { person } = await openTortilla([
+      [text("Con cacahuete."), outputStarted(), output(satay), done()],
+    ]);
+    await sendMessage(person, "hazla satay");
+    await within(panel()).findByRole("heading", { name: "Pollo satay" });
+
+    await person.click(profileEntry("Cacahuetes"));
+
+    within(panel()).getByText(
+      "Esta receta ya no encaja con tu perfil de alergias: contiene cacahuete. Pídele al chat que lo cambie o elige otra receta.",
+    );
   });
 });
