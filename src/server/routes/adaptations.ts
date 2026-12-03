@@ -29,13 +29,14 @@ export function adaptationsRoute(deps: AppDeps, limits: RouteLimits) {
     const validated = validate(await readJson(c));
     if (!validated.ok) return c.json(validated.error, 400);
 
-    // 2–3. The IP floor shared with proposals (429), then the AI Client (503), before any stream.
-    const opened = openAiCall(c, deps, limits);
+    // 2–3. The IP floor and Usage Limit shared with proposals (429), then the AI Client (503), before any stream.
+    const opened = openAiCall(c, deps, limits, deps.config.ai.adaptationModel);
     if (!opened.ok) return opened.response;
-    const { aiClient } = opened;
+    const { aiClient, charge } = opened;
 
     // 4. Stream. The request's signal aborts the use case and the AI call;
     // once it has, nothing more is written: the client is gone.
+    // 5. Charge the Usage Limit once the use case returns.
     const signal = c.req.raw.signal;
     const meter = deps.meterProvider.getMeter(METER_NAME);
     return streamSSE(c, async (stream) => {
@@ -47,7 +48,7 @@ export function adaptationsRoute(deps: AppDeps, limits: RouteLimits) {
         });
       };
 
-      const { outcome } = await adaptRecipe(
+      const { outcome, usage } = await adaptRecipe(
         { aiClient, meter },
         validated.request,
         signal,
@@ -55,6 +56,8 @@ export function adaptationsRoute(deps: AppDeps, limits: RouteLimits) {
           write(liveEvent(event));
         },
       );
+      // First, on every outcome: an aborted turn is charged too.
+      charge(usage);
       for (const event of closingEvents(outcome)) write(event);
       await writes;
     });

@@ -1,13 +1,21 @@
-// The pieces the AI routes share: the body, the IP floor (429), the AI Client
-// (503), and what the Person is told about each AI Client failure.
+// The pieces the AI routes share: the body, the IP floor and the Usage Limit
+// (429), the AI Client (503), and what the Person is told about each AI Client failure.
+import { trace } from "@opentelemetry/api";
 import type { Context } from "hono";
 import type { AiUnavailableError, UsageLimitError } from "../../shared/proposals";
-import type { AiClient, AiClientErrorKind } from "../ai-client";
+import type { AiClient, AiClientErrorKind, Usage } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
+import { estimateCost } from "../ai/cost";
 import type { AppDeps } from "../deps";
 import type { RouteLimits } from "../limiter";
+import { personIdOf } from "../person-cookie";
 
 export const METER_NAME = "quecomemos-api";
+
+/** On the request span: `allowed`, `ip` or `person`. Never the Person id (ADR 0003). */
+const USAGE_LIMIT_RESULT = "app.usage_limit.result";
+/** On the request span, once charged: the estimated USD charged to the Person. */
+const USAGE_LIMIT_COST_USD = "app.usage_limit.cost_usd";
 
 /** The parsed JSON body, or `undefined` when it isn't JSON. */
 export async function readJson(c: Context): Promise<unknown> {
@@ -32,27 +40,51 @@ export const AI_ERROR_KINDS: Record<
   stalled: "timeout",
 };
 
+export interface OpenedAiCall {
+  ok: true;
+  aiClient: AiClient;
+  /**
+   * Charges the Person's Usage Limit with the estimated cost of `usage` on
+   * the route's model. Call it as soon as the use case returns, on every
+   * outcome: it needs nothing from the request, so it still works after the
+   * client has gone.
+   */
+  charge: (usage: Usage) => void;
+}
+
 /**
- * After validation, before any stream: takes from the IP floor (429), then
- * builds the AI Client (503 on MissingApiKeyError). Either the client, or the
- * response to send instead.
+ * After validation, before any stream: takes from the IP floor (429 `ip`),
+ * checks the Person's Usage Limit (429 `person`), then builds the AI Client
+ * (503 on MissingApiKeyError). Either the client, or the response to send
+ * instead. A refused request never builds the AI Client.
  */
 export function openAiCall(
   c: Context,
   deps: AppDeps,
-  { ipFloor }: RouteLimits,
-): { ok: true; aiClient: AiClient } | { ok: false; response: Response } {
+  { ipFloor, usageLimit }: RouteLimits,
+  model: string,
+): OpenedAiCall | { ok: false; response: Response } {
+  // The request span, held here: the charge may run after the client has gone.
+  const span = trace.getActiveSpan();
   const floor = ipFloor.take(deps.clientIp(c));
   if (!floor.allowed) {
-    const body: UsageLimitError = {
-      error: "usage_limit",
-      scope: "ip",
-      resetAt: floor.resetAt.toISOString(),
-    };
-    return { ok: false, response: c.json(body, 429) };
+    span?.setAttribute(USAGE_LIMIT_RESULT, "ip");
+    return { ok: false, response: limited(c, "ip", floor.resetAt) };
   }
+  const personId = personIdOf(c);
+  const budget = usageLimit.check(personId);
+  if (!budget.allowed) {
+    span?.setAttribute(USAGE_LIMIT_RESULT, "person");
+    return { ok: false, response: limited(c, "person", budget.resetAt) };
+  }
+  span?.setAttribute(USAGE_LIMIT_RESULT, "allowed");
+  const charge = (usage: Usage) => {
+    const costUsd = costOf(deps, model, usage);
+    usageLimit.charge(personId, costUsd);
+    span?.setAttribute(USAGE_LIMIT_COST_USD, costUsd);
+  };
   try {
-    return { ok: true, aiClient: deps.aiClientFactory() };
+    return { ok: true, aiClient: deps.aiClientFactory(), charge };
   } catch (error) {
     if (!(error instanceof MissingApiKeyError)) throw error;
     return {
@@ -60,4 +92,20 @@ export function openAiCall(
       response: c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503),
     };
   }
+}
+
+/**
+ * The estimated cost of `usage` on `model`. Config refuses an unpriced model
+ * at startup, so $0 with a warning is only a defensive fallback.
+ */
+function costOf(deps: AppDeps, model: string, usage: Usage): number {
+  const cost = estimateCost(model, usage);
+  if (cost !== undefined) return cost;
+  deps.logger.warn({ model }, "No price for the model: charged $0 to the Usage Limit");
+  return 0;
+}
+
+function limited(c: Context, scope: UsageLimitError["scope"], resetAt: Date): Response {
+  const body: UsageLimitError = { error: "usage_limit", scope, resetAt: resetAt.toISOString() };
+  return c.json(body, 429);
 }

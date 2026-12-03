@@ -40,10 +40,10 @@ export const validationErrorSchema = z.discriminatedUnion("field", [
 
 export type ValidationError = z.infer<typeof validationErrorSchema>;
 
-/** 429: our own limit, never Claude's. The Stretch spec adds `scope: "person"`. */
+/** 429: our own limit, never Claude's: the IP floor, or the Person's daily Usage Limit. */
 export const usageLimitErrorSchema = z.object({
   error: z.literal("usage_limit"),
-  scope: z.enum(["ip"]),
+  scope: z.enum(["ip", "person"]),
   resetAt: z.iso.datetime(),
 });
 

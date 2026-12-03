@@ -1,4 +1,5 @@
 import { DEFAULT_PORT } from "../shared/server";
+import { USAGE_LIMIT_TIME_ZONE } from "../shared/usage-limit";
 import { loadAiConfig, type AiConfig } from "./ai/config";
 
 export type Environment = "development" | "production" | "test";
@@ -22,10 +23,15 @@ export interface Config {
   ai: AiConfig;
   /** The IP floor on the endpoints that call Claude: requests per window, per IP. */
   ipFloor: { limit: number; windowMs: number };
+  /** The per-Person Usage Limit: estimated USD per calendar day in `timeZone`. */
+  usageLimit: { dailyUsd: number; timeZone: string };
 }
 
 /** 30 requests per 10 minutes. */
 export const DEFAULT_IP_FLOOR = { limit: 30, windowMs: 10 * 60 * 1000 } as const;
+
+/** $0.25 a day, the day starting at 00:00 Madrid time. */
+export const DEFAULT_USAGE_LIMIT = { dailyUsd: 0.25, timeZone: USAGE_LIMIT_TIME_ZONE } as const;
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -41,6 +47,7 @@ export function loadConfig(env: Env): Config {
       optional(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT)?.toLowerCase() === "true",
     ai: loadAiConfig(env),
     ipFloor: { ...DEFAULT_IP_FLOOR },
+    usageLimit: { ...DEFAULT_USAGE_LIMIT },
   };
 }
 

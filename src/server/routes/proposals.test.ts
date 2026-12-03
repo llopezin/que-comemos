@@ -17,7 +17,9 @@ import { MissingApiKeyError } from "../ai-client-factory";
 import { testDeps } from "../../../test/support/server-deps";
 import { readSseEvents } from "../../../test/support/sse";
 import { createApp } from "../app";
+import { createDailyBudget } from "../daily-budget";
 import { createTokenBucketLimiter } from "../limiter";
+import { personCookie } from "../person-cookie";
 import { proposalsRoute } from "./proposals";
 
 function setup(scripts: readonly Script[] = []) {
@@ -422,10 +424,14 @@ describe("POST /api/proposals, the IP floor (row 12)", () => {
     // Two routes on one limiter, as createApp mounts every route that charges the floor.
     const ai = createFakeAiClient(enoughScripts);
     const deps = testDeps({ aiClientFactory: () => ai });
-    const ipFloor = createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock });
+    const limits = {
+      ipFloor: createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock }),
+      usageLimit: createDailyBudget({ ...deps.config.usageLimit, clock: deps.clock }),
+    };
     const app = new Hono()
-      .route("/a", proposalsRoute(deps, { ipFloor }))
-      .route("/b", proposalsRoute(deps, { ipFloor }));
+      .use(personCookie())
+      .route("/a", proposalsRoute(deps, limits))
+      .route("/b", proposalsRoute(deps, limits));
     let i = 0;
     const send = async () => {
       const res = await app.request(

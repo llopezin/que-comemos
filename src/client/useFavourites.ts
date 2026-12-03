@@ -1,0 +1,38 @@
+import { createContext } from "react";
+import type { ShownRecipeCard } from "../shared/recipes";
+import { findSaved, type Favourites } from "./favourites";
+import { useStoredState } from "./stored-array";
+import { loadFavourites, saveFavourites } from "./favourites-storage";
+
+export interface FavouritesState {
+  items: Favourites;
+  /** «☆ Guardar» / «★ Guardada»: saves the card, or removes the Favourite holding it. */
+  toggle: (card: ShownRecipeCard) => void;
+  remove: (id: string) => void;
+}
+
+/** The Person's Favourites, remembered in this browser. */
+export function useFavourites(): FavouritesState {
+  const [items, update] = useStoredState<Favourites>(loadFavourites, saveFavourites);
+
+  return {
+    items,
+    toggle: (card) => {
+      const saved = findSaved(items, card);
+      update(
+        saved === undefined
+          ? [...items, { id: crypto.randomUUID(), savedAt: new Date().toISOString(), card }]
+          : items.filter((favourite) => favourite !== saved),
+      );
+    },
+    remove: (id) => {
+      update(items.filter((favourite) => favourite.id !== id));
+    },
+  };
+}
+
+/** Lets the opened Recipe Card save to the Favourites that `App` holds. */
+export const FavouritesContext = createContext<Pick<FavouritesState, "items" | "toggle">>({
+  items: [],
+  toggle: () => {},
+});

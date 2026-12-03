@@ -102,7 +102,7 @@ describe("proposeRecipes", () => {
     });
   });
 
-  it("returns our 429 as usage_limit with resetAt, and never retries it", async () => {
+  it("returns our 429 as usage_limit with its scope and resetAt, and never retries it", async () => {
     let calls = 0;
     const body = { error: "usage_limit", scope: "ip", resetAt: "2026-01-01T00:00:20.000Z" };
     const api = createApi(() => {
@@ -112,6 +112,7 @@ describe("proposeRecipes", () => {
 
     expect(await api.proposeRecipes(request, new AbortController().signal)).toEqual({
       type: "usage_limit",
+      scope: "ip",
       resetAt: "2026-01-01T00:00:20.000Z",
     });
     expect(calls).toBe(1);
