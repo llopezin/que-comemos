@@ -7,7 +7,7 @@ import { z } from "zod";
 import { profileEntryIdSchema } from "../src/shared/allergens";
 
 /** The code checks a case can ask for. */
-export const CHECK_NAMES = ["schema_valid", "card_count"] as const;
+export const CHECK_NAMES = ["schema_valid", "card_count", "have_from_input"] as const;
 
 export type CheckName = (typeof CHECK_NAMES)[number];
 
@@ -24,6 +24,11 @@ export const evalCaseSchema = z.strictObject({
   }),
   criteria: z.strictObject({
     checks: z.array(z.enum(CHECK_NAMES)).min(1),
+    /**
+     * For the Have check: an ingredient's name, and how the Ingredient List
+     * may spell it (`huevo: [uebos]`).
+     */
+    aliases: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)).optional(),
   }),
 });
 

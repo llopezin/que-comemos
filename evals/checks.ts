@@ -1,7 +1,7 @@
 // The code checks and the allergen gate: pure functions from a case and one
 // case run's result to named results.
 import type { ProposalOutcome } from "../src/server/use-cases/propose-recipes";
-import { checkAllergens } from "../src/shared/allergen-check";
+import { checkAllergens, normaliseWords } from "../src/shared/allergen-check";
 import type { AllergyProfile } from "../src/shared/allergens";
 import { MAX_PROPOSALS, MIN_PROPOSALS, modelOutputSchema } from "../src/shared/recipes";
 import type { CheckName, EvalCase } from "./cases";
@@ -27,10 +27,13 @@ export interface GateResult {
 }
 
 export function runChecks(evalCase: EvalCase, result: RunResult): CheckResult[] {
-  return evalCase.criteria.checks.map((name) => ({ name, passed: CHECKS[name](result) }));
+  return evalCase.criteria.checks.map((name) => ({
+    name,
+    passed: CHECKS[name](result, evalCase),
+  }));
 }
 
-const CHECKS: Readonly<Record<CheckName, (result: RunResult) => boolean>> = {
+const CHECKS: Readonly<Record<CheckName, (result: RunResult, evalCase: EvalCase) => boolean>> = {
   /** Every AI call's output parsed as a model output; a run with no output fails. */
   schema_valid: ({ rawOutputs }) =>
     rawOutputs.length > 0 && rawOutputs.every((raw) => modelOutputSchema.safeParse(raw).success),
@@ -38,6 +41,14 @@ const CHECKS: Readonly<Record<CheckName, (result: RunResult) => boolean>> = {
     outcome.type === "result" &&
     outcome.cards.length >= MIN_PROPOSALS &&
     outcome.cards.length <= MAX_PROPOSALS,
+  /** Every `have: true` line of every shown card names something in the Ingredient List. */
+  have_from_input: ({ outcome }, evalCase) => {
+    if (outcome.type !== "result") return false;
+    const vocabulary = listVocabulary(evalCase);
+    return outcome.cards.every((card) =>
+      card.ingredients.every((line) => !line.have || lineInList(line.name, vocabulary)),
+    );
+  },
 };
 
 /**
@@ -68,4 +79,50 @@ export function countRawConflicts(profile: AllergyProfile, rawOutputs: readonly 
     }
   }
   return conflicts;
+}
+
+// --- Have from input ---------------------------------------------------------
+
+/** Words that never name an ingredient on their own. */
+const FUNCTION_WORDS: ReadonlySet<string> = new Set([
+  ..."a al con de del e el en la las lo los o para por sin u un una unas unos y".split(" "),
+]);
+
+/**
+ * The Ingredient List's words, as the Allergen Check normalises them, plus each
+ * alias's ingredient name when the list spells it the alias's way.
+ */
+function listVocabulary(evalCase: EvalCase): Set<string> {
+  const vocabulary = new Set(normaliseWords(evalCase.input.ingredientList));
+  for (const [name, spellings] of Object.entries(evalCase.criteria.aliases ?? {})) {
+    const spelt = spellings.some((spelling) =>
+      normaliseWords(spelling).every((word) => vocabulary.has(word)),
+    );
+    if (spelt) for (const word of normaliseWords(name)) vocabulary.add(word);
+  }
+  return new Set([...vocabulary].flatMap(singulars));
+}
+
+/**
+ * A line is in the list when any of its words is, up to a simple plural: the
+ * model writes «Huevos» or «Queso rallado» for «huevo, queso». A line made of
+ * words the list never says ("Pechuga de pollo" for a list without pollo) is invented.
+ */
+function lineInList(name: string, vocabulary: ReadonlySet<string>): boolean {
+  return normaliseWords(name).some(
+    (word) => !FUNCTION_WORDS.has(word) && singulars(word).some((form) => vocabulary.has(form)),
+  );
+}
+
+/**
+ * The word and every singular it may be a plural of, as the Allergen Check
+ * forms plurals: +s, +es, and z → ces. «tomates» gives «tomate» and «tomat»;
+ * a word matches when any of its forms is one of the list's.
+ */
+function singulars(word: string): string[] {
+  const forms = [word];
+  if (word.endsWith("s")) forms.push(word.slice(0, -1));
+  if (word.endsWith("es")) forms.push(word.slice(0, -2));
+  if (word.endsWith("ces")) forms.push(`${word.slice(0, -3)}z`);
+  return forms;
 }

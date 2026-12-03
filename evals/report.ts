@@ -128,6 +128,7 @@ function stat(values: readonly number[]): Stat | null {
 const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   schema_valid: "Esquema válido",
   card_count: "Entre 2 y 4 fichas",
+  have_from_input: "Los ingredientes «hay» están en la lista",
 };
 
 const ROUTE_LABELS: Readonly<Record<Route, string>> = {

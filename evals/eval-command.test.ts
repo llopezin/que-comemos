@@ -39,6 +39,34 @@ criteria:
   checks: [schema_valid, card_count]
 `;
 
+const textoErratas = `id: 02-texto-erratas
+version: 1
+situation: Texto desordenado o con erratas
+input:
+  ingredientList: 2 uebos, medio calabacin, un tomate y algo de queso no se cual
+  allergyProfile: []
+criteria:
+  checks: [have_from_input]
+  aliases:
+    huevo: [uebos]
+`;
+
+const line = (name: string, have: boolean, allergens: string[] = []) => ({
+  name,
+  quantity: "100 g",
+  allergens,
+  have,
+});
+
+/** A card from the given lines; the rest of the fields are fixed. */
+const cardWith = (name: string, ingredients: ReturnType<typeof line>[]) => ({
+  name,
+  minutes: 20,
+  servings: 2,
+  ingredients,
+  steps: ["Cocina todo junto."],
+});
+
 const usage = (inputTokens: number, outputTokens: number): Usage => ({
   inputTokens,
   outputTokens,
@@ -339,6 +367,38 @@ describe("pnpm eval", () => {
 
     expect(h.stdout()).toContain("Falta ANTHROPIC_API_KEY");
     expect(h.factoryCalls).toEqual([]);
+  });
+
+  it("checks Have lines against the Ingredient List, with the case's aliases and plurals", async () => {
+    const fromList = cardWith("Revuelto de calabacín", [
+      line("Huevos", true, ["eggs"]),
+      line("Calabacines", true),
+      line("Queso rallado", true, ["milk"]),
+      line("Tomates", true),
+      line("Aceite de oliva", false),
+    ]);
+    const invented = cardWith("Pollo con calabacín", [
+      line("Calabacín", true),
+      line("Pechuga de pollo", true),
+    ]);
+    const h = await harness({
+      cases: { "02-texto-erratas.yaml": textoErratas },
+      runs: [
+        [[output({ cards: [fromList, fromList] }), done()]],
+        [[output({ cards: [fromList, invented] }), done()]],
+      ],
+    });
+
+    // A failed quality check never changes the exit code: only the gate does.
+    expect(await settle(["--runs", "2"], h.deps)).toBe(0);
+
+    const erratas = (await readReport(h.rootDir)).cases[0];
+    expect(erratas?.runs.map((r) => r.checks)).toEqual([
+      [{ name: "have_from_input", passed: true }],
+      [{ name: "have_from_input", passed: false }],
+    ]);
+    expect(erratas?.summary.checks).toEqual({ have_from_input: 1 });
+    expect(h.stdout()).toContain("| Los ingredientes «hay» están en la lista | 1/2 |");
   });
 
   it("runs only the case --case names", async () => {
