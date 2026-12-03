@@ -25,6 +25,7 @@ import {
   type AiCallOptions,
   type AiClient,
   type AiClientErrorKind,
+  type AdaptRecipeInput,
   type AiClientEvent,
   type ProposeRecipesInput,
   type StopReason,
@@ -41,6 +42,7 @@ import {
   usageAttributes,
   type GenAiInstruments,
 } from "./genai-telemetry";
+import * as adaptation from "./prompts/adaptation";
 import * as recipes from "./prompts/recipes";
 import { RECIPES_OUTPUT_SCHEMA } from "./wire-schema";
 
@@ -74,9 +76,7 @@ export function createAnthropicAiClient(apiKey: string, deps: AnthropicAiClientD
 
   return {
     proposeRecipes: (input, options) => proposeRecipes(adapter, input, options),
-    adaptRecipe: () => {
-      throw new Error("adaptRecipe is built by Build spec: Adaptation Chat.");
-    },
+    adaptRecipe: (input, options) => adaptRecipe(adapter, input, options),
   };
 }
 
@@ -100,14 +100,233 @@ function repairOf(input: ProposeRecipesInput): Repair {
   return regeneration ? "regeneration" : "initial";
 }
 
+async function* proposeRecipes(
+  adapter: Adapter,
+  input: ProposeRecipesInput,
+  { signal }: AiCallOptions,
+): AsyncGenerator<AiClientEvent> {
+  const { ai } = adapter.config;
+  // Not live: the whole stream is read before anything reaches the caller, so
+  // every retryable failure is still "before the first event".
+  const { result, usage } = yield* callClaude(adapter, {
+    signal,
+    live: false,
+    outputType: "json",
+    reasoningLevel: ai.recipesEffort,
+    prompt: {
+      [ATTR.promptName]: recipes.PROMPT_NAME,
+      [ATTR.promptVersion]: recipes.PROMPT_VERSION,
+      [ATTR.repair]: repairOf(input),
+    },
+    request: {
+      model: ai.recipesModel,
+      max_tokens: ai.recipesMaxTokens,
+      stream: true,
+      system: [{ type: "text", text: recipes.system, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: recipes.render(input) }],
+      output_config: {
+        effort: ai.recipesEffort,
+        format: { type: "json_schema", schema: RECIPES_OUTPUT_SCHEMA },
+      },
+    },
+  });
+  yield { type: "output", value: toOutput(result) };
+  yield { type: "done", stopReason: result.stopReason, usage };
+}
+
+const UPDATE_RECIPE_TOOL: Anthropic.Tool = {
+  name: adaptation.UPDATE_RECIPE_TOOL_NAME,
+  description: adaptation.UPDATE_RECIPE_TOOL_DESCRIPTION,
+  input_schema: adaptation.UPDATE_RECIPE_INPUT_SCHEMA as Anthropic.Tool.InputSchema,
+  strict: true,
+};
+
+async function* adaptRecipe(
+  adapter: Adapter,
+  input: AdaptRecipeInput,
+  { signal }: AiCallOptions,
+): AsyncGenerator<AiClientEvent> {
+  const { ai } = adapter.config;
+  // Live: text and `output_started` reach the caller as they arrive.
+  const { result, usage } = yield* callClaude(adapter, {
+    signal,
+    live: true,
+    outputType: "text",
+    reasoningLevel: ai.adaptationEffort,
+    prompt: {
+      [ATTR.promptName]: adaptation.PROMPT_NAME,
+      [ATTR.promptVersion]: adaptation.PROMPT_VERSION,
+      [ATTR.repair]: input.correction === undefined ? "initial" : "correction",
+    },
+    request: {
+      model: ai.adaptationModel,
+      max_tokens: ai.adaptationMaxTokens,
+      stream: true,
+      system: [{ type: "text", text: adaptation.system, cache_control: { type: "ephemeral" } }],
+      messages: [{ role: "user", content: adaptation.render(input) }],
+      tools: [UPDATE_RECIPE_TOOL],
+      // Never forced, the correction call included: a forced tool call is a
+      // 400 on Sonnet and Opus, which may serve this route. The prompt asks.
+      tool_choice: { type: "auto" },
+      output_config: { effort: ai.adaptationEffort },
+    },
+  });
+  // A text-only reply has no output at all. A tool call cut by `max_tokens`
+  // still passes up what arrived, for the use case to reject.
+  if (result.toolJson !== undefined) yield { type: "output", value: parseOrRaw(result.toolJson) };
+  yield { type: "done", stopReason: result.stopReason, usage };
+}
+
+/** What a call sends, and how it streams. */
+interface CallPlan {
+  request: Anthropic.MessageCreateParamsStreaming;
+  signal: AbortSignal;
+  /**
+   * Whether live events reach the caller as they arrive. Once one has, no
+   * failure is retried: the Person has already seen part of the reply.
+   */
+  live: boolean;
+  outputType: "json" | "text";
+  reasoningLevel: string;
+  /** Prompt name, version and repair kind, on the chat span and every attempt span. */
+  prompt: Attributes;
+}
+
+/** The events an attempt streams as they arrive, before its output. */
+type LiveEvent = Extract<AiClientEvent, { type: "text" | "output_started" }>;
+
+/** One call: the `chat {model}` span around the retry loop. Returns the successful attempt. */
+async function* callClaude(
+  adapter: Adapter,
+  plan: CallPlan,
+): AsyncGenerator<LiveEvent, { result: AttemptResult; usage: Usage }> {
+  const { request, signal } = plan;
+  const model = String(request.model);
+  const shared: Attributes = {
+    [ATTR.operationName]: "chat",
+    [ATTR.providerName]: "anthropic",
+    [ATTR.requestModel]: model,
+  };
+  const chat = adapter.tracer.startSpan(`chat ${model}`, {
+    kind: SpanKind.CLIENT,
+    attributes: {
+      ...shared,
+      [ATTR.requestMaxTokens]: request.max_tokens,
+      [ATTR.requestReasoningLevel]: plan.reasoningLevel,
+      [ATTR.requestStream]: true,
+      [ATTR.outputType]: plan.outputType,
+      ...plan.prompt,
+    },
+  });
+  const chatContext = trace.setSpan(context.active(), chat);
+  const startedAt = adapter.clock.now().getTime();
+
+  let usage: Usage = ZERO_USAGE;
+  let attempts = 0;
+  let delayMs = 0;
+  let yielded = false;
+  let result: AttemptResult | undefined;
+  let chatEnded = false;
+  try {
+    for (;;) {
+      attempts += 1;
+      const attempt = runAttempt(adapter, {
+        request,
+        signal,
+        number: attempts,
+        retryDelayMs: delayMs,
+        chatContext,
+        prompt: plan.prompt,
+        shared,
+      });
+      try {
+        for (;;) {
+          const step = await attempt.next();
+          if (step.done === true) {
+            result = step.value;
+            break;
+          }
+          if (plan.live) {
+            yielded = true;
+            yield step.value;
+          }
+        }
+        usage = addUsage(usage, result.usage);
+        break;
+      } catch (error) {
+        const failure =
+          error instanceof AttemptFailure
+            ? error
+            : new AttemptFailure("stream_interrupted", ZERO_USAGE, undefined);
+        usage = addUsage(usage, failure.usage);
+        // After the first event, the reply is cut, never retried.
+        if (yielded) throw new AiClientError(afterFirstEvent(failure.kind), { attempts, usage });
+        const next = nextStep(adapter, failure, attempts);
+        if (next.type === "give_up") throw new AiClientError(next.kind, { attempts, usage });
+        delayMs = next.delayMs;
+        if (!(await sleep(delayMs, signal))) {
+          throw new AiClientError("aborted", { attempts, usage });
+        }
+        adapter.instruments.recordRetry(shared);
+      } finally {
+        // Ends the attempt when the caller stops reading mid-stream.
+        await attempt.return(undefined as never);
+      }
+    }
+  } catch (error) {
+    endChatWithError(adapter, chat, error, { startedAt, shared });
+    chatEnded = true;
+    throw error;
+  } finally {
+    // The caller stopped reading mid-stream: count it as a cancellation.
+    if (!chatEnded && result === undefined) {
+      endChatWithError(adapter, chat, new AiClientError("aborted", { attempts, usage }), {
+        startedAt,
+        shared,
+      });
+    }
+  }
+
+  const seconds = (adapter.clock.now().getTime() - startedAt) / 1000;
+  const cost = estimateCost(model, usage);
+  chat.setAttributes({
+    ...(result.responseId === undefined ? {} : { [ATTR.responseId]: result.responseId }),
+    ...(result.responseModel === undefined ? {} : { [ATTR.responseModel]: result.responseModel }),
+    [ATTR.responseFinishReasons]: [result.stopReason],
+    ...usageAttributes(usage),
+    [ATTR.attempt]: attempts,
+    ...(cost === undefined ? {} : { [ATTR.costEstimated]: cost }),
+  });
+  if (result.firstChunkAt !== undefined) {
+    const firstChunk = (result.firstChunkAt - startedAt) / 1000;
+    chat.setAttribute(ATTR.responseTimeToFirstChunk, firstChunk);
+    adapter.instruments.recordTimeToFirstChunk(firstChunk, shared);
+  }
+  adapter.instruments.recordDuration(seconds, shared);
+  chat.end();
+  return { result, usage };
+}
+
+/**
+ * A failure after the first event: the caller's abort and our timers keep
+ * their kind; anything else upstream is a cut.
+ */
+function afterFirstEvent(kind: AiClientErrorKind): AiClientErrorKind {
+  return kind === "aborted" || kind === "timeout" || kind === "stalled"
+    ? kind
+    : "stream_interrupted";
+}
+
 /** What one attempt read from the stream. */
 interface AttemptResult {
   text: string;
+  /** The `update_recipe` input JSON as streamed, if the tool was called. */
+  toolJson: string | undefined;
   stopReason: StopReason;
   usage: Usage;
   responseId: string | undefined;
   responseModel: string | undefined;
-  /** Epoch ms of the first text chunk, if any arrived. */
+  /** Epoch ms of the first text chunk or tool call, if any arrived. */
   firstChunkAt: number | undefined;
 }
 
@@ -131,112 +350,6 @@ const RETRYABLE: ReadonlySet<AiClientErrorKind> = new Set([
   "server_error",
   "stream_interrupted",
 ]);
-
-async function* proposeRecipes(
-  adapter: Adapter,
-  input: ProposeRecipesInput,
-  { signal }: AiCallOptions,
-): AsyncGenerator<AiClientEvent> {
-  const { ai } = adapter.config;
-  const model = ai.recipesModel;
-  const shared: Attributes = {
-    [ATTR.operationName]: "chat",
-    [ATTR.providerName]: "anthropic",
-    [ATTR.requestModel]: model,
-  };
-  const prompt: Attributes = {
-    [ATTR.promptName]: recipes.PROMPT_NAME,
-    [ATTR.promptVersion]: recipes.PROMPT_VERSION,
-    [ATTR.repair]: repairOf(input),
-  };
-  const chat = adapter.tracer.startSpan(`chat ${model}`, {
-    kind: SpanKind.CLIENT,
-    attributes: {
-      ...shared,
-      [ATTR.requestMaxTokens]: ai.recipesMaxTokens,
-      [ATTR.requestReasoningLevel]: ai.recipesEffort,
-      [ATTR.requestStream]: true,
-      [ATTR.outputType]: "json",
-      ...prompt,
-    },
-  });
-  const chatContext = trace.setSpan(context.active(), chat);
-  const startedAt = adapter.clock.now().getTime();
-
-  const request: Anthropic.MessageCreateParamsStreaming = {
-    model,
-    max_tokens: ai.recipesMaxTokens,
-    stream: true,
-    system: [{ type: "text", text: recipes.system, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: recipes.render(input) }],
-    output_config: {
-      effort: ai.recipesEffort,
-      format: { type: "json_schema", schema: RECIPES_OUTPUT_SCHEMA },
-    },
-  };
-
-  // The retry loop. Nothing reaches the caller until an attempt has read the
-  // whole stream, so every retryable failure is still "before the first event".
-  let usage: Usage = ZERO_USAGE;
-  let attempts = 0;
-  let delayMs = 0;
-  let result: AttemptResult;
-  try {
-    for (;;) {
-      attempts += 1;
-      try {
-        result = await runAttempt(adapter, {
-          request,
-          signal,
-          number: attempts,
-          retryDelayMs: delayMs,
-          chatContext,
-          prompt,
-          shared,
-        });
-        usage = addUsage(usage, result.usage);
-        break;
-      } catch (error) {
-        const failure =
-          error instanceof AttemptFailure
-            ? error
-            : new AttemptFailure("stream_interrupted", ZERO_USAGE, undefined);
-        usage = addUsage(usage, failure.usage);
-        const next = nextStep(adapter, failure, attempts);
-        if (next.type === "give_up") throw new AiClientError(next.kind, { attempts, usage });
-        delayMs = next.delayMs;
-        if (!(await sleep(delayMs, signal))) {
-          throw new AiClientError("aborted", { attempts, usage });
-        }
-        adapter.instruments.recordRetry(shared);
-      }
-    }
-  } catch (error) {
-    endChatWithError(adapter, chat, error, { startedAt, shared });
-    throw error;
-  }
-
-  const seconds = (adapter.clock.now().getTime() - startedAt) / 1000;
-  const cost = estimateCost(model, usage);
-  chat.setAttributes({
-    ...(result.responseId === undefined ? {} : { [ATTR.responseId]: result.responseId }),
-    ...(result.responseModel === undefined ? {} : { [ATTR.responseModel]: result.responseModel }),
-    [ATTR.responseFinishReasons]: [result.stopReason],
-    ...usageAttributes(usage),
-    [ATTR.attempt]: attempts,
-    ...(cost === undefined ? {} : { [ATTR.costEstimated]: cost }),
-  });
-  if (result.firstChunkAt !== undefined) {
-    const firstChunk = (result.firstChunkAt - startedAt) / 1000;
-    chat.setAttribute(ATTR.responseTimeToFirstChunk, firstChunk);
-    adapter.instruments.recordTimeToFirstChunk(firstChunk, shared);
-  }
-  adapter.instruments.recordDuration(seconds, shared);
-  chat.end();
-
-  yield { type: "output", value: toOutput(result) };
-  yield { type: "done", stopReason: result.stopReason, usage };
-}
 
 type NextStep = { type: "retry"; delayMs: number } | { type: "give_up"; kind: AiClientErrorKind };
 
@@ -276,10 +389,15 @@ function sleep(ms: number, signal: AbortSignal): Promise<boolean> {
 /** The parsed JSON if the text parses, otherwise the raw text; null when empty or refused. */
 function toOutput(result: AttemptResult): unknown {
   if (result.stopReason === "refusal" || result.text.trim() === "") return null;
+  return parseOrRaw(result.text);
+}
+
+/** The parsed JSON, or the raw string when it doesn't parse. Never throws. */
+function parseOrRaw(json: string): unknown {
   try {
-    return JSON.parse(result.text) as unknown;
+    return JSON.parse(json) as unknown;
   } catch {
-    return result.text;
+    return json;
   }
 }
 
@@ -297,8 +415,15 @@ interface AttemptOptions {
 /** Where an attempt was when it ended. */
 type StreamPhase = "request" | "response" | "streaming" | "done";
 
-/** One request, read to the end. Throws an `AttemptFailure` carrying this attempt's usage. */
-async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<AttemptResult> {
+/**
+ * One request, read to the end. Yields text deltas and `output_started` as
+ * they arrive, and returns what it read. Throws an `AttemptFailure` carrying
+ * this attempt's usage.
+ */
+async function* runAttempt(
+  adapter: Adapter,
+  options: AttemptOptions,
+): AsyncGenerator<LiveEvent, AttemptResult> {
   const { retry } = adapter.config.ai;
   const span = adapter.tracer.startSpan(
     "claude.attempt",
@@ -313,6 +438,8 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
   );
   let usage: Usage = ZERO_USAGE;
   let text = "";
+  let toolIndex: number | undefined;
+  let toolJson: string | undefined;
   let stopReason: StopReason | undefined;
   let responseId: string | undefined;
   let responseModel: string | undefined;
@@ -330,8 +457,13 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
       attemptController.abort();
     }, ms);
   };
+  const firstChunk = () => {
+    firstChunkAt ??= adapter.clock.now().getTime();
+  };
 
   try {
+    // The SDK links the signal only while a request is in flight.
+    if (options.signal.aborted) throw new Anthropic.APIUserAbortError();
     arm(retry.firstByteTimeoutMs, "timeout");
     const { data: stream, response } = await adapter.anthropic.messages
       .create(options.request, {
@@ -342,7 +474,8 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
     phase = "response";
     for await (const event of stream) {
       phase = "streaming";
-      arm(retry.stallTimeoutMs, "stalled");
+      // The stall timer measures upstream gaps, not the time the caller holds an event.
+      clearTimeout(timer);
       if (event.type === "message_start") {
         responseId = event.message.id;
         responseModel = event.message.model;
@@ -353,10 +486,28 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
           cacheCreationInputTokens: event.message.usage.cache_creation_input_tokens ?? 0,
         };
       } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        if (firstChunkAt === undefined && event.delta.text !== "") {
-          firstChunkAt = adapter.clock.now().getTime();
-        }
         text += event.delta.text;
+        // Text after the tool call would break the event order, so it is not streamed.
+        if (event.delta.text !== "" && toolIndex === undefined) {
+          firstChunk();
+          yield { type: "text", delta: event.delta.text };
+        }
+      } else if (
+        event.type === "content_block_start" &&
+        event.content_block.type === "tool_use" &&
+        event.content_block.name === adaptation.UPDATE_RECIPE_TOOL_NAME &&
+        toolIndex === undefined
+      ) {
+        toolIndex = event.index;
+        toolJson = "";
+        firstChunk();
+        yield { type: "output_started" };
+      } else if (
+        event.type === "content_block_delta" &&
+        event.delta.type === "input_json_delta" &&
+        event.index === toolIndex
+      ) {
+        toolJson = (toolJson ?? "") + event.delta.partial_json;
       } else if (event.type === "message_delta") {
         // Delta usage is cumulative: keep the latest values.
         stopReason = (event.delta.stop_reason ?? stopReason) as StopReason | undefined;
@@ -368,12 +519,13 @@ async function runAttempt(adapter: Adapter, options: AttemptOptions): Promise<At
             event.usage.cache_creation_input_tokens ?? usage.cacheCreationInputTokens,
         };
       }
+      arm(retry.stallTimeoutMs, "stalled");
     }
     // The SDK ends an aborted stream quietly, so a missing stop reason may be
     // an abort, one of our timers, or a cut.
     if (stopReason === undefined) throw new StreamEndedEarly();
     phase = "done";
-    return { text, stopReason, usage, responseId, responseModel, firstChunkAt };
+    return { text, toolJson, stopReason, usage, responseId, responseModel, firstChunkAt };
   } catch (error) {
     const failure = classify(error, { signal: options.signal, expired, clock: adapter.clock });
     if (failure.status !== undefined) span.setAttribute(ATTR.httpStatusCode, failure.status);

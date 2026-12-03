@@ -11,6 +11,21 @@ describe("the AI config", () => {
     });
   });
 
+  it("adapts recipes with Haiku 5.5, 3,000 max tokens and low effort by default", () => {
+    expect(loadConfig({}).ai).toMatchObject({
+      adaptationModel: "claude-haiku-5-5",
+      adaptationMaxTokens: 3000,
+      adaptationEffort: "low",
+    });
+  });
+
+  it("lets the env override the adaptation model, for eval variants", () => {
+    expect(loadConfig({ ADAPTATION_MODEL: "claude-sonnet-5-5" }).ai.adaptationModel).toBe(
+      "claude-sonnet-5-5",
+    );
+    expect(loadConfig({ ADAPTATION_MODEL: "  " }).ai.adaptationModel).toBe("claude-haiku-5-5");
+  });
+
   it("holds the retry numbers and timers, the first-byte timeout well above 20 s", () => {
     const { retry } = loadConfig({}).ai;
     expect(retry).toEqual({

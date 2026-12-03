@@ -1,3 +1,4 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createFakeAiClient, fail, type Script } from "../../../test/support/fake-ai-client";
 import {
@@ -16,6 +17,8 @@ import { MissingApiKeyError } from "../ai-client-factory";
 import { testDeps } from "../../../test/support/server-deps";
 import { readSseEvents } from "../../../test/support/sse";
 import { createApp } from "../app";
+import { createTokenBucketLimiter } from "../limiter";
+import { proposalsRoute } from "./proposals";
 
 function setup(scripts: readonly Script[] = []) {
   const ai = createFakeAiClient(scripts);
@@ -413,5 +416,30 @@ describe("POST /api/proposals, the IP floor (row 12)", () => {
     expect((await send()).status).toBe(200);
     expect((await send(undefined, "  ")).status).toBe(400);
     expect((await send()).status).toBe(429);
+  });
+
+  it("charges the IP floor it is given, so routes sharing one limiter share one count", async () => {
+    // Two routes on one limiter, as createApp mounts every route that charges the floor.
+    const ai = createFakeAiClient(enoughScripts);
+    const deps = testDeps({ aiClientFactory: () => ai });
+    const ipFloor = createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock });
+    const app = new Hono()
+      .route("/a", proposalsRoute(deps, { ipFloor }))
+      .route("/b", proposalsRoute(deps, { ipFloor }));
+    let i = 0;
+    const send = async () => {
+      const res = await app.request(
+        i++ % 2 === 0 ? "/a" : "/b",
+        post({ ingredients: success.ingredients, allergies: [] }),
+      );
+      await res.clone().text();
+      return res;
+    };
+
+    for (let n = 0; n < 30; n++) expect((await send()).status).toBe(200);
+
+    expect((await send()).status).toBe(429);
+    expect((await send()).status).toBe(429);
+    expect(ai.calls).toHaveLength(30);
   });
 });

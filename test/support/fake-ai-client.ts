@@ -36,6 +36,11 @@ export function text(delta: string): ScriptStep {
   return { type: "text", delta };
 }
 
+/** An Adaptation's `update_recipe` call has started: comes before its `output`. */
+export function outputStarted(): ScriptStep {
+  return { type: "output_started" };
+}
+
 export function output(value: unknown): ScriptStep {
   return { type: "output", value };
 }

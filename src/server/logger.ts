@@ -18,7 +18,11 @@ const SECRET_HEADERS = [
 
 // Person data (ADR 0003): the request bodies' field names. Bodies are never
 // logged at all; these are defence in depth.
-const PERSON_DATA_KEYS = ["allergies", "ingredients", "messages"];
+const PERSON_DATA_KEYS = ["allergies", "ingredients", "messages", "card", "window"];
+
+// The chat request's `message`, by narrow paths only: a `*.message` wildcard
+// would also censor every logged error's `err.message`.
+const PERSON_MESSAGE_PATHS = ["message", "body.message", "req.body.message"];
 
 // Paths pino censors before a line is written.
 const REDACT_PATHS = [
@@ -32,6 +36,7 @@ const REDACT_PATHS = [
   "apiKey",
   "*.apiKey",
   ...PERSON_DATA_KEYS.flatMap((key) => [key, `*.${key}`]),
+  ...PERSON_MESSAGE_PATHS,
 ];
 
 /** pino 10 JSON lines. Under the telemetry preload, PinoInstrumentation adds `trace_id` and `span_id`. */

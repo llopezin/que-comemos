@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECIPES_OUTPUT_SCHEMA } from "./wire-schema";
+import { RECIPES_OUTPUT_SCHEMA, UPDATE_RECIPE_INPUT_SCHEMA } from "./wire-schema";
 
 type Json = Record<string, unknown>;
 
@@ -36,5 +36,30 @@ describe("the recipes output schema sent to the API", () => {
     expect(JSON.stringify(RECIPES_OUTPUT_SCHEMA)).toContain(
       '"enum":["gluten","crustaceans","eggs","fish","peanuts","soy","milk","tree_nuts","celery","mustard","sesame","sulphites","lupin","molluscs"]',
     );
+  });
+});
+
+describe("the update_recipe input schema sent to the API", () => {
+  it("describes one model Recipe Card, closed, with every property required", () => {
+    const objects = nodes(UPDATE_RECIPE_INPUT_SCHEMA).filter((node) => node.type === "object");
+
+    expect(objects.length).toBe(2); // card, ingredient line
+    for (const object of objects) {
+      expect(object.additionalProperties).toBe(false);
+      expect(object.required).toEqual(Object.keys(object.properties as Json));
+    }
+    expect(Object.keys(UPDATE_RECIPE_INPUT_SCHEMA.properties as Json)).toEqual([
+      "name",
+      "minutes",
+      "servings",
+      "ingredients",
+      "steps",
+    ]);
+  });
+
+  it("carries none of the constraints strict tools can't express", () => {
+    for (const node of nodes(UPDATE_RECIPE_INPUT_SCHEMA)) {
+      for (const key of UNSUPPORTED) expect(node).not.toHaveProperty(key);
+    }
   });
 });

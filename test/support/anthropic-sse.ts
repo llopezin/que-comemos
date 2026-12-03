@@ -8,10 +8,31 @@ export interface CannedUsage {
   cacheWrite?: number;
 }
 
+/** A streamed text block, split into deltas: one delta per string. */
+export interface CannedTextBlock {
+  type: "text";
+  text: string | readonly string[];
+}
+
+/**
+ * A streamed `tool_use` block. Its input arrives as `input_json_delta`
+ * chunks, one per string, joined as given: they need not parse.
+ */
+export interface CannedToolUseBlock {
+  type: "tool_use";
+  name: string;
+  id?: string;
+  partialJson: readonly string[];
+}
+
+export type CannedBlock = CannedTextBlock | CannedToolUseBlock;
+
 export interface CannedMessage {
-  /** The streamed text, split into deltas. One delta per string. */
+  /** The streamed text, split into deltas. One delta per string. Shorthand for one text block. */
   text?: string | readonly string[];
-  stopReason?: "end_turn" | "max_tokens" | "refusal";
+  /** The content blocks, in order. Comes after `text`'s block when both are given. */
+  content?: readonly CannedBlock[];
+  stopReason?: "end_turn" | "max_tokens" | "refusal" | "tool_use";
   usage?: CannedUsage;
   id?: string;
   model?: string;
@@ -20,7 +41,7 @@ export interface CannedMessage {
 /** The SSE body of one streamed message, framed as the Messages API sends it. */
 export function messageStreamBody(message: CannedMessage = {}): string {
   const usage = message.usage ?? {};
-  const deltas = typeof message.text === "string" ? [message.text] : (message.text ?? []);
+  const deltas = textDeltas(message.text ?? []);
   const events: [string, unknown][] = [
     [
       "message_start",
@@ -44,19 +65,13 @@ export function messageStreamBody(message: CannedMessage = {}): string {
       },
     ],
   ];
-  if (deltas.length > 0) {
-    events.push([
-      "content_block_start",
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    ]);
-    for (const text of deltas) {
-      events.push([
-        "content_block_delta",
-        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-      ]);
-    }
-    events.push(["content_block_stop", { type: "content_block_stop", index: 0 }]);
-  }
+  const blocks: CannedBlock[] = [
+    ...(deltas.length > 0 ? [{ type: "text" as const, text: deltas }] : []),
+    ...(message.content ?? []),
+  ];
+  blocks.forEach((block, index) => {
+    events.push(...blockEvents(block, index));
+  });
   events.push(
     [
       "message_delta",
@@ -71,6 +86,35 @@ export function messageStreamBody(message: CannedMessage = {}): string {
   return events
     .map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     .join("");
+}
+
+function textDeltas(text: string | readonly string[]): readonly string[] {
+  return typeof text === "string" ? [text] : text;
+}
+
+/** One content block's start, delta and stop events, at `index`. */
+function blockEvents(block: CannedBlock, index: number): [string, unknown][] {
+  const start =
+    block.type === "text"
+      ? { type: "text", text: "" }
+      : {
+          type: "tool_use",
+          id: block.id ?? `toolu_test_${String(index)}`,
+          name: block.name,
+          input: {},
+        };
+  const deltas =
+    block.type === "text"
+      ? textDeltas(block.text).map((text) => ({ type: "text_delta", text }))
+      : block.partialJson.map((partial_json) => ({ type: "input_json_delta", partial_json }));
+  return [
+    ["content_block_start", { type: "content_block_start", index, content_block: start }],
+    ...deltas.map((delta): [string, unknown] => [
+      "content_block_delta",
+      { type: "content_block_delta", index, delta },
+    ]),
+    ["content_block_stop", { type: "content_block_stop", index }],
+  ];
 }
 
 export function sseResponse(body: string): Response {
@@ -129,6 +173,39 @@ export function stallingResponse(body: string) {
     return new Response(stream, {
       status: 200,
       headers: { "content-type": "text/event-stream", "request-id": "req_test_stall" },
+    });
+  };
+}
+
+/**
+ * A 200 stream that sends one SSE frame each time the reader asks for more,
+ * then closes. An abort errors it, as a real connection would, so a timer
+ * that fires while the reader holds a frame shows.
+ */
+export function pacedResponse(body: string) {
+  return ({ signal }: CannedRequest): Response => {
+    const frames = body
+      .split("\n\n")
+      .filter((frame) => frame !== "")
+      .map((frame) => new TextEncoder().encode(`${frame}\n\n`));
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("The operation was aborted.", "AbortError"));
+          });
+        },
+        pull(controller) {
+          const frame = frames.shift();
+          if (frame === undefined) controller.close();
+          else controller.enqueue(frame);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream", "request-id": "req_test_paced" },
     });
   };
 }

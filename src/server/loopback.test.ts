@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { serve, type ServerType } from "@hono/node-server";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFakeAiClient } from "../../test/support/fake-ai-client";
-import { hangs } from "../../test/support/scenarios";
+import { chatHangsAfterText, hangs } from "../../test/support/scenarios";
 import { testDeps } from "../../test/support/server-deps";
 import { createApp } from "./app";
 
@@ -56,3 +56,47 @@ describe("loopback: a real fetch abort (row 2)", () => {
     await expect.poll(() => call.signal.aborted).toBe(true);
   });
 });
+
+describe("loopback: a real fetch abort mid-reply (row 2, chat side)", () => {
+  it("reaches the AI Client's signal when the client closes the socket after the first text event", async () => {
+    const ai = createFakeAiClient(chatHangsAfterText.scripts);
+    const origin = await listen(createApp(testDeps({ aiClientFactory: () => ai })));
+    const controller = new AbortController();
+
+    const res = await fetch(`${origin}/api/adaptations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        card: chatHangsAfterText.card,
+        allergies: chatHangsAfterText.allergies,
+        window: chatHangsAfterText.window,
+        message: chatHangsAfterText.message,
+      }),
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    if (res.body === null) throw new Error("no body");
+    await untilFirstFrame(res.body, "event: text");
+    const call = ai.calls[0];
+    if (call === undefined) throw new Error("the AI Client was not called");
+    expect(call.signal.aborted).toBe(false);
+
+    controller.abort();
+
+    await expect.poll(() => call.signal.aborted).toBe(true);
+  });
+});
+
+/** Reads the body until a whole frame containing `marker` has arrived. */
+async function untilFirstFrame(body: ReadableStream<Uint8Array>, marker: string): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let received = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    received += decoder.decode(value, { stream: !done });
+    if (received.includes(marker) && received.includes("\n\n")) break;
+    if (done) throw new Error(`the stream ended before ${marker}`);
+  }
+  reader.releaseLock();
+}

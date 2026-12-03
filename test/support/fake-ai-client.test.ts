@@ -12,6 +12,7 @@ import {
   fail,
   hangUntilAbort,
   output,
+  outputStarted,
   text,
 } from "./fake-ai-client";
 import { cards } from "./scenarios";
@@ -99,6 +100,23 @@ describe("createFakeAiClient", () => {
       { method: "proposeRecipes", input: proposeInput, signal: first },
       { method: "adaptRecipe", input: adaptInput, signal: second },
     ]);
+  });
+
+  it("plays an Adaptation's output_started between its text and its output", async () => {
+    const card = { ...cards.tortilla, allergens: ["eggs" as const] };
+    const ai = createFakeAiClient([
+      [text("Hecha en sartén."), outputStarted(), output(card), done({ stopReason: "tool_use" })],
+    ]);
+
+    const events = await collect(
+      ai.adaptRecipe(
+        { card, allergyProfile: [], window: [], request: "sin horno" },
+        { signal: new AbortController().signal },
+      ),
+    );
+
+    expect(events.map((event) => event.type)).toEqual(["text", "output_started", "output", "done"]);
+    expect(events[1]).toEqual({ type: "output_started" });
   });
 
   it("throws on a call past the end of the queue", async () => {

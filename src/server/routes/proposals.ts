@@ -1,56 +1,34 @@
 // POST /api/proposals: validates the body, then streams the proposals use
 // case's outcome as exactly one terminal SSE event.
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../../shared/ingredient-list";
 import {
   proposalsRequestSchema,
-  type AiUnavailableError,
-  type ProposalsErrorKind,
   type ProposalsEvent,
-  type UsageLimitError,
   type ValidationError,
 } from "../../shared/proposals";
-import type { AiClient, AiClientErrorKind } from "../ai-client";
-import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
-import { createTokenBucketLimiter } from "../limiter";
+import type { RouteLimits } from "../limiter";
+import { AI_ERROR_KINDS, METER_NAME, openAiCall, readJson } from "./ai-route";
 import {
   proposeRecipes,
   type ProposalOutcome,
   type ProposeRecipesRequest,
 } from "../use-cases/propose-recipes";
 
-const METER_NAME = "quecomemos-api";
-
-export function proposalsRoute(deps: AppDeps) {
+export function proposalsRoute(deps: AppDeps, limits: RouteLimits) {
   const route = new Hono();
-  const ipFloor = createTokenBucketLimiter({ ...deps.config.ipFloor, clock: deps.clock });
 
   route.post("/", async (c) => {
     // 1. Validation (400).
     const validated = validate(await readJson(c));
     if (!validated.ok) return c.json(validated.error, 400);
 
-    // 2. The IP floor (429).
-    const floor = ipFloor.take(deps.clientIp(c));
-    if (!floor.allowed) {
-      const body: UsageLimitError = {
-        error: "usage_limit",
-        scope: "ip",
-        resetAt: floor.resetAt.toISOString(),
-      };
-      return c.json(body, 429);
-    }
-
-    // 3. Build the AI Client (503 on MissingApiKeyError), before any stream.
-    let aiClient: AiClient;
-    try {
-      aiClient = deps.aiClientFactory();
-    } catch (error) {
-      if (!(error instanceof MissingApiKeyError)) throw error;
-      return c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503);
-    }
+    // 2–3. The IP floor (429), then the AI Client (503), before any stream.
+    const opened = openAiCall(c, deps, limits);
+    if (!opened.ok) return opened.response;
+    const { aiClient } = opened;
 
     // 4. Stream. The request's signal aborts the use case and the AI call.
     const signal = c.req.raw.signal;
@@ -67,17 +45,6 @@ export function proposalsRoute(deps: AppDeps) {
   return route;
 }
 
-/** What the Person is told about each AI Client failure. Aborts have no event. */
-const ERROR_KINDS: Record<Exclude<AiClientErrorKind, "aborted">, ProposalsErrorKind> = {
-  rate_limited: "overloaded",
-  overloaded: "overloaded",
-  server_error: "overloaded",
-  rejected_request: "overloaded",
-  stream_interrupted: "overloaded",
-  timeout: "timeout",
-  stalled: "timeout",
-};
-
 /** The terminal event, or `undefined` for an aborted call: the client is gone. */
 function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
   switch (outcome.type) {
@@ -90,18 +57,9 @@ function toEvent(outcome: ProposalOutcome): ProposalsEvent | undefined {
     case "error":
       return { event: "error", data: { kind: outcome.kind } };
     case "ai_client_error":
-      return { event: "error", data: { kind: ERROR_KINDS[outcome.kind] } };
+      return { event: "error", data: { kind: AI_ERROR_KINDS[outcome.kind] } };
     case "aborted":
       return undefined;
-  }
-}
-
-/** The parsed JSON body, or `undefined` when it isn't JSON. */
-async function readJson(c: Context): Promise<unknown> {
-  try {
-    return await c.req.json();
-  } catch {
-    return undefined;
   }
 }
 
