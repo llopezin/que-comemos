@@ -1,5 +1,6 @@
 import type { ShownRecipeCard } from "../shared/recipes";
 import type { ProposalsOutcome } from "./api";
+import { Loading } from "./Loading";
 import { MiniCard } from "./MiniCard";
 import type { ProposalsState } from "./useProposals";
 
@@ -15,14 +16,7 @@ export function ProposalsView({ state, onStop }: ProposalsViewProps) {
     case "idle":
       return null;
     case "loading":
-      return (
-        <section aria-busy="true" aria-label="Buscando recetas">
-          <p>Buscando recetas…</p>
-          <button type="button" onClick={onStop}>
-            Detener
-          </button>
-        </section>
-      );
+      return <Loading onStop={onStop} />;
     case "settled":
       return <Outcome outcome={state.outcome} />;
   }

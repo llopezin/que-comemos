@@ -1,8 +1,8 @@
 // Row 2, latency: the loading state, the slow message and Detener, in jsdom
 // against the in-process app with the fake AI Client hanging until aborted.
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
 import { hangs } from "../../test/support/scenarios";
@@ -31,7 +31,8 @@ describe("Detener (row 2)", () => {
     const user = userEvent.setup();
     const { ai } = renderWithAi(hangs.scripts);
 
-    await user.type(list(), hangs.ingredients);
+    await user.click(list());
+    await user.paste(hangs.ingredients);
     await user.click(proponer());
     const call = await reachedCall(ai);
     expect(call.signal.aborted).toBe(false);
@@ -46,5 +47,65 @@ describe("Detener (row 2)", () => {
     });
     expect(list().value).toBe(hangs.ingredients);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+const SLOW = /^Está tardando más de lo normal/;
+
+/** Advances fake time and lets React and the in-process app settle. */
+async function wait(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe("the loading state (row 2), on fake time", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Testing Library's async helpers (userEvent, waitFor) wait on setTimeout,
+  // which fake timers freeze, so these tests use the synchronous fireEvent.
+  function setupAndPropose() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const rendered = renderWithAi(hangs.scripts);
+    fireEvent.change(list(), { target: { value: hangs.ingredients } });
+    fireEvent.click(proponer());
+    return rendered;
+  }
+
+  it("shows skeleton mini-cards, the elapsed seconds and Detener from the first second", async () => {
+    setupAndPropose();
+
+    const loading = screen.getByRole("region", { name: "Buscando recetas" });
+    expect(within(loading).getAllByRole("listitem").length).toBeGreaterThanOrEqual(2);
+    within(loading).getByText("0 s");
+    within(loading).getByRole("button", { name: "Detener" });
+
+    await wait(1000);
+    within(loading).getByText("1 s");
+  });
+
+  it("says it is taking longer than usual from 20 s, and Detener still stops it", async () => {
+    const { ai } = setupAndPropose();
+
+    await wait(19_000);
+    screen.getByText("19 s");
+    expect(screen.queryByText(SLOW)).toBeNull();
+
+    await wait(1000);
+    screen.getByText("Está tardando más de lo normal (20 s). Puedes esperar o detenerlo.");
+    await wait(3000);
+    screen.getByText("Está tardando más de lo normal (23 s). Puedes esperar o detenerlo.");
+
+    const call = ai.calls[0];
+    if (call === undefined) throw new Error("the AI Client was not called");
+    fireEvent.click(screen.getByRole("button", { name: "Detener" }));
+    await wait(0);
+
+    expect(call.signal.aborted).toBe(true);
+    expect(screen.queryByRole("region", { name: "Buscando recetas" })).toBeNull();
+    expect(screen.queryByText(SLOW)).toBeNull();
+    expect(list().value).toBe(hangs.ingredients);
   });
 });
