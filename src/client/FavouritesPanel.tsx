@@ -1,3 +1,5 @@
+import { checkAllergens } from "../shared/allergen-check";
+import type { AllergyProfile } from "../shared/allergens";
 import type { Favourite } from "./favourites";
 import { SidePanel } from "./SidePanel";
 import type { FavouritesState } from "./useFavourites";
@@ -6,13 +8,22 @@ export interface FavouritesPanelProps {
   id: string;
   open: boolean;
   favourites: FavouritesState;
+  /** The Allergy Profile as it is now: a Favourite that conflicts with it is never opened. */
+  allergies: AllergyProfile;
   /** Shows the Favourite in the main area. */
   onOpen: (favourite: Favourite) => void;
   onClose: () => void;
 }
 
 /** The Favourites: a side panel on desktop, a drawer on mobile. */
-export function FavouritesPanel({ id, open, favourites, onOpen, onClose }: FavouritesPanelProps) {
+export function FavouritesPanel({
+  id,
+  open,
+  favourites,
+  allergies,
+  onOpen,
+  onClose,
+}: FavouritesPanelProps) {
   return (
     <SidePanel
       id={id}
@@ -27,20 +38,25 @@ export function FavouritesPanel({ id, open, favourites, onOpen, onClose }: Favou
         <ul className="favourites-list">
           {favourites.items.map((favourite) => {
             const { id: favouriteId, card } = favourite;
+            const conflicts = checkAllergens(card, allergies).conflicts.length > 0;
             return (
               <li key={favouriteId}>
                 <span className="favourite-summary">
                   {`${card.name} · ${String(card.minutes)} min · ${String(card.servings)} raciones`}
                 </span>
-                <button
-                  type="button"
-                  aria-label={`Abrir ${card.name}`}
-                  onClick={() => {
-                    onOpen(favourite);
-                  }}
-                >
-                  Abrir
-                </button>
+                {conflicts ? (
+                  <span className="favourite-conflict">No encaja con tu perfil de alergias</span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Abrir ${card.name}`}
+                    onClick={() => {
+                      onOpen(favourite);
+                    }}
+                  >
+                    Abrir
+                  </button>
+                )}
                 <button
                   type="button"
                   className="shopping-remove"

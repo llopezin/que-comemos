@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeAiClient, type Script } from "../../test/support/fake-ai-client";
 import { renderApp } from "../../test/support/render-app";
-import { cards, chatCard, success } from "../../test/support/scenarios";
+import { cards, chatCard, patatasALoPobre, success } from "../../test/support/scenarios";
 import { FAVOURITES_KEY } from "./favourites-storage";
 import { DISCLAIMER } from "./RecipeCard";
 
@@ -147,10 +147,143 @@ describe("Favourites", () => {
     await person.click(screen.getByRole("button", { name: SAVE }));
     expect(storedServings()).toEqual([2, 4]);
   });
+
+  it("marks a Favourite that conflicts with the current profile and never opens it, until the allergy is unticked", async () => {
+    localStorage.setItem(
+      FAVOURITES_KEY,
+      JSON.stringify([stored("fav-1", tortilla), stored("fav-2", patatas)]),
+    );
+    const person = userEvent.setup();
+    renderApp();
+    await openPanel(person);
+
+    await person.click(allergy("Huevo"));
+
+    const [conflicting] = within(panel()).getAllByRole("listitem");
+    if (conflicting === undefined) throw new Error("no Favourites listed");
+    within(conflicting).getByText("No encaja con tu perfil de alergias");
+    expect(within(conflicting).queryByRole("button", { name: /^Abrir/ })).toBeNull();
+    expect(within(panel()).queryAllByText("No encaja con tu perfil de alergias")).toHaveLength(1);
+    within(conflicting).getByRole("button", { name: "Quitar Tortilla de patatas" });
+
+    await person.click(allergy("Huevo"));
+
+    expect(within(panel()).queryByText("No encaja con tu perfil de alergias")).toBeNull();
+    await person.click(within(panel()).getByRole("button", { name: "Abrir Tortilla de patatas" }));
+    screen.getByRole("heading", { name: "Tortilla de patatas" });
+  });
+
+  it("hides an open Favourite's body when the profile changes to conflict, and shows it again after unticking", async () => {
+    localStorage.setItem(FAVOURITES_KEY, JSON.stringify([stored("fav-1", tortilla)]));
+    const person = userEvent.setup();
+    renderApp();
+    await openPanel(person);
+    await person.click(within(panel()).getByRole("button", { name: "Abrir Tortilla de patatas" }));
+
+    await person.click(allergy("Huevo"));
+
+    screen.getByText(/Esta receta ya no encaja con tu perfil de alergias: contiene huevo/);
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tortilla de patatas" })).toBeNull();
+
+    await person.click(allergy("Huevo"));
+
+    within(screen.getByRole("article")).getByRole("heading", { name: "Tortilla de patatas" });
+  });
+
+  it("drops a stored entry that fails validation and keeps the rest", async () => {
+    localStorage.setItem(
+      FAVOURITES_KEY,
+      JSON.stringify([
+        stored("fav-1", { ...tortilla, steps: [] }),
+        stored("fav-2", { ...tortilla, allergens: ["chocolate"] }),
+        { id: "fav-3", card: patatas },
+        stored("fav-4", patatas),
+      ]),
+    );
+    const person = userEvent.setup();
+    renderApp();
+
+    expect(chip().textContent).toBe("☆ Favoritas (1)");
+    await openPanel(person);
+    expect(favourites()).toEqual(["Patatas a lo pobre · 30 min · 2 raciones"]);
+  });
+
+  it.each([
+    ["not JSON", "[{id"],
+    ["not a list", JSON.stringify({ id: "fav-1" })],
+  ])("starts with none when the stored Favourites are %s", async (_, value) => {
+    localStorage.setItem(FAVOURITES_KEY, value);
+    const person = userEvent.setup();
+    renderApp();
+
+    await openPanel(person);
+    within(panel()).getByText("Aún no tienes favoritas");
+  });
+
+  it("is kept across a re-render from storage", async () => {
+    const first = await propose();
+    await openRecipe(first.person, "Tortilla de patatas");
+    await first.person.click(screen.getByRole("button", { name: SAVE }));
+    first.unmount();
+
+    const person = userEvent.setup();
+    renderApp();
+
+    expect(chip().textContent).toBe("☆ Favoritas (1)");
+    await openPanel(person);
+    expect(favourites()).toEqual(["Tortilla de patatas · 35 min · 2 raciones"]);
+  });
+
+  it("keeps one panel open at a time", async () => {
+    const person = userEvent.setup();
+    renderApp();
+    const shoppingChip = () =>
+      within(screen.getByRole("banner")).getByRole("button", { name: /^🛒 Lista/ });
+
+    await person.click(shoppingChip());
+    await person.click(chip());
+
+    expect(chip().getAttribute("aria-expanded")).toBe("true");
+    expect(chip().getAttribute("aria-controls")).toBe(panel().id);
+    expect(shoppingChip().getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("region", { name: "Lista de la compra" })).toBeNull();
+
+    await person.click(chip());
+
+    expect(screen.queryByRole("region", { name: "Favoritas" })).toBeNull();
+  });
+
+  describe("when the browser blocks site storage", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("still saves for the visit", async () => {
+      const { person } = await propose();
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("blocked");
+      });
+      await openRecipe(person, "Tortilla de patatas");
+
+      await person.click(screen.getByRole("button", { name: SAVE }));
+
+      screen.getByRole("button", { name: SAVED });
+      expect(chip().textContent).toBe("☆ Favoritas (1)");
+    });
+  });
 });
 
 /** The Tortilla as the browser shows it: with the Allergen Check's union. */
 const tortilla = { ...cards.tortilla, allergens: ["eggs"] };
+
+/** Egg-free: fits an egg profile. */
+const patatas = { ...patatasALoPobre, allergens: [] };
+
+const allergy = (label: string) =>
+  within(screen.getByRole("region", { name: "Alergias e intolerancias" })).getByRole("checkbox", {
+    name: label,
+  });
 
 function stored(id: string, card: unknown) {
   return { id, savedAt: "2026-12-01T10:00:00.000Z", card };

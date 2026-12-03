@@ -267,6 +267,7 @@ export function App({ api }: AppProps) {
         id={favouritesId}
         open={openPanel === "favourites"}
         favourites={favourites}
+        allergies={allergies}
         onOpen={(favourite) => {
           // A snapshot of the snapshot: removing the Favourite leaves the view open.
           setOpenedFavourite((opened) => ({
