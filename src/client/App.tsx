@@ -1,11 +1,14 @@
-import type { Api } from "./api";
+import { useEffect, useRef, useState } from "react";
+import type { Api, HealthStatus } from "./api";
 
 export interface AppProps {
   api: Api;
 }
 
 /** The "Mesa de trabajo": header, sidebar (Ingredient List, Allergy Profile) and main area. */
-export function App(_props: AppProps) {
+export function App({ api }: AppProps) {
+  const serverHealth = useServerHealth(api);
+
   return (
     <div className="mesa">
       <header className="mesa-header">
@@ -21,7 +24,35 @@ export function App(_props: AppProps) {
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
         </section>
       </aside>
-      <main className="mesa-main" />
+      <main className="mesa-main">
+        {serverHealth === "unreachable" && (
+          <p role="alert" className="server-unreachable">
+            No podemos conectar con el servidor. Prueba a recargar la página.
+          </p>
+        )}
+      </main>
     </div>
   );
+}
+
+/**
+ * Checks the server once on load. The promise is kept in a ref so StrictMode's
+ * second effect run reuses it instead of sending another request.
+ */
+function useServerHealth(api: Api): HealthStatus | "checking" {
+  const check = useRef<Promise<HealthStatus>>(undefined);
+  const [status, setStatus] = useState<HealthStatus | "checking">("checking");
+
+  useEffect(() => {
+    check.current ??= api.checkHealth();
+    let active = true;
+    void check.current.then((result) => {
+      if (active) setStatus(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [api]);
+
+  return status;
 }
