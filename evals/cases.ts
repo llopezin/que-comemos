@@ -42,7 +42,9 @@ export async function loadCases(dir: string): Promise<EvalCase[]> {
     const evalCase = parseCase(file, await readFile(path.join(dir, file), "utf8"));
     const twin = cases.find((other) => other.id === evalCase.id);
     if (twin !== undefined) {
-      throw new CaseLoadError(`Caso de evaluación duplicado: el id «${evalCase.id}» se repite en ${file}.`);
+      throw new CaseLoadError(
+        `Caso de evaluación duplicado: el id «${evalCase.id}» se repite en ${file}.`,
+      );
     }
     cases.push(evalCase);
   }
@@ -55,7 +57,9 @@ function parseCase(file: string, text: string): EvalCase {
   try {
     data = parse(text);
   } catch (error) {
-    throw new CaseLoadError(`Caso de evaluación inválido en ${file}: YAML mal formado (${String(error)}).`);
+    throw new CaseLoadError(
+      `Caso de evaluación inválido en ${file}: YAML mal formado (${String(error)}).`,
+    );
   }
   const parsed = evalCaseSchema.safeParse(data);
   if (!parsed.success) {

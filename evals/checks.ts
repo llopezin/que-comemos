@@ -33,8 +33,7 @@ export function runChecks(evalCase: EvalCase, result: RunResult): CheckResult[] 
 const CHECKS: Readonly<Record<CheckName, (result: RunResult) => boolean>> = {
   /** Every AI call's output parsed as a model output; a run with no output fails. */
   schema_valid: ({ rawOutputs }) =>
-    rawOutputs.length > 0 &&
-    rawOutputs.every((raw) => modelOutputSchema.safeParse(raw).success),
+    rawOutputs.length > 0 && rawOutputs.every((raw) => modelOutputSchema.safeParse(raw).success),
   card_count: ({ outcome }) =>
     outcome.type === "result" &&
     outcome.cards.length >= MIN_PROPOSALS &&

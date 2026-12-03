@@ -2,7 +2,8 @@
 // tags, written as JSON, and rendered as a Spanish Markdown summary.
 import type { Usage } from "../src/server/ai-client";
 import type { ShownRecipeCard } from "../src/shared/recipes";
-import type { CheckName, CheckResult, GateResult } from "./checks";
+import { CHECK_NAMES, type CheckName } from "./cases";
+import type { CheckResult, GateResult } from "./checks";
 import type { CallTiming } from "./timing";
 
 export type Route = "recipes" | "chat";
@@ -168,9 +169,12 @@ function renderCase(c: CaseReport): string[] {
     "",
     "| Comprobación | Pasan |",
     "|---|---|",
-    ...Object.entries(summary.checks).map(
-      ([name, passed]) => `| ${CHECK_LABELS[name as CheckName]} | ${fraction(passed, summary.runs)} |`,
-    ),
+    ...CHECK_NAMES.flatMap((name) => {
+      const passed = summary.checks[name];
+      return passed === undefined
+        ? []
+        : [`| ${CHECK_LABELS[name]} | ${fraction(passed, summary.runs)} |`];
+    }),
     "",
     `- Coste por ejecución: ${summary.costUsd === null ? "sin precio" : `media ${usd(summary.costUsd.mean)}, p50 ${usd(summary.costUsd.p50)}`}`,
     `- Latencia: media ${seconds(summary.latencyMs.mean)}, p50 ${seconds(summary.latencyMs.p50)}`,

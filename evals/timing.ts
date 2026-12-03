@@ -30,7 +30,11 @@ export function timeAiClient(inner: AiClient, clock: Clock): TimedAiClient {
     return play(method, clock.now().getTime(), start(options));
   }
 
-  async function* play(method: CallTiming["method"], startedAt: number, stream: AiStream): AiStream {
+  async function* play(
+    method: CallTiming["method"],
+    startedAt: number,
+    stream: AiStream,
+  ): AiStream {
     let ttftMs: number | null = null;
     try {
       for await (const event of stream) {

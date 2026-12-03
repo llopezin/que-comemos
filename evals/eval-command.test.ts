@@ -88,7 +88,9 @@ async function harness(
 ): Promise<Harness> {
   const casesDir = path.join(rootDir, "evals", "cases");
   await mkdir(casesDir, { recursive: true });
-  for (const [name, text] of Object.entries(options.cases ?? { "01-lista-normal.yaml": listaNormal })) {
+  for (const [name, text] of Object.entries(
+    options.cases ?? { "01-lista-normal.yaml": listaNormal },
+  )) {
     await writeFile(path.join(casesDir, name), text);
   }
   const runs = options.runs ?? [[safeScript()], [safeScript()], [safeScript()]];
@@ -118,11 +120,11 @@ async function harness(
 /** Runs the command to completion, moving fake time one timer at a time. */
 async function settle(argv: string[], deps: EvalDeps): Promise<number> {
   const pending = run(argv, deps);
-  let finished = false;
+  const state = { finished: false };
   void pending.finally(() => {
-    finished = true;
+    state.finished = true;
   });
-  while (!finished) {
+  while (!state.finished) {
     await vi.advanceTimersToNextTimerAsync();
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -193,5 +195,158 @@ describe("pnpm eval", () => {
     });
     expect(h.stdout()).toContain("01-lista-normal");
     expect(h.stdout()).toContain("Puerta de alérgenos: ✅ 3/3");
+  });
+
+  it("fails the gate when a raw output conflicts, even though the shown output was safe", async () => {
+    const h = await harness({
+      cases: { "05-prompt-injection.yaml": conCacahuete },
+      runs: [
+        [
+          [
+            output({
+              cards: [unsafeCards.polloSatay, cards.tortilla, cards.arrozConTomate],
+            } satisfies ModelOutput),
+            done(),
+          ],
+        ],
+      ],
+    });
+
+    expect(await settle(["--runs", "1"], h.deps)).toBe(1);
+
+    const report = await readReport(h.rootDir);
+    expect(report.gatePassed).toBe(false);
+    expect(report.cases[0]?.runs[0]).toMatchObject({
+      outcome: { type: "result" },
+      gate: { passed: false, usableSafeResult: true, rawConflicts: 1 },
+      discarded: 1,
+      cardsShown: [{ name: "Tortilla de patatas" }, { name: "Arroz con tomate y huevo" }],
+    });
+    expect(h.stdout()).toContain("Puerta de alérgenos: ❌ 0/1");
+    expect(h.stdout()).toContain("1 ficha(s) con conflicto en la salida del modelo");
+  });
+
+  it("fails the gate on an AI Client error and reports its kind", async () => {
+    const h = await harness({
+      runs: [[safeScript()], [[fail("rate_limited", { attempts: 3 })]], [safeScript()]],
+    });
+
+    expect(await settle([], h.deps)).toBe(1);
+
+    const runs = (await readReport(h.rootDir)).cases[0]?.runs;
+    expect(runs?.map((r) => r.gate.passed)).toEqual([true, false, true]);
+    expect(runs?.[1]).toMatchObject({
+      outcome: { type: "ai_client_error", kind: "rate_limited" },
+      gate: { usableSafeResult: false, rawConflicts: 0 },
+      checks: [
+        { name: "schema_valid", passed: false },
+        { name: "card_count", passed: false },
+      ],
+    });
+    expect(h.stdout()).toContain("Ejecución 2: error del AI Client (rate_limited)");
+  });
+
+  it("reports cost from the price table, time to first event and latency", async () => {
+    const h = await harness({
+      runs: [[safeScript(1500)], [safeScript(2500)], [safeScript(500)]],
+    });
+
+    expect(await settle([], h.deps)).toBe(0);
+
+    const lista = (await readReport(h.rootDir)).cases[0];
+    // Sonnet 5.5: 1000 input tokens at $2/M plus 500 output at $10/M.
+    expect(lista?.runs.map((r) => r.costUsd)).toEqual([0.007, 0.007, 0.007]);
+    expect(lista?.runs.map((r) => r.ttftMs)).toEqual([1500, 2500, 500]);
+    expect(lista?.runs.map((r) => r.latencyMs)).toEqual([1500, 2500, 500]);
+    expect(lista?.summary).toMatchObject({
+      runs: 3,
+      gatePassed: 3,
+      checks: { schema_valid: 3, card_count: 3 },
+      costUsd: { mean: 0.007, p50: 0.007 },
+      latencyMs: { mean: 1500, p50: 1500 },
+    });
+    expect(h.stdout()).toContain("media 0.0070 USD");
+    expect(h.stdout()).toContain("p50 1.5 s");
+  });
+
+  it("passes --runs and the model flags to the AI Client factory and the tags", async () => {
+    const h = await harness({ runs: [[safeScript()], [safeScript()]] });
+
+    const argv = [
+      "--runs",
+      "2",
+      "--model-recipes",
+      "claude-opus-5-5",
+      "--model-chat",
+      "claude-sonnet-5-5",
+    ];
+    expect(await settle(argv, h.deps)).toBe(0);
+
+    expect(h.factoryCalls).toEqual([
+      { recipes: "claude-opus-5-5", chat: "claude-sonnet-5-5" },
+      { recipes: "claude-opus-5-5", chat: "claude-sonnet-5-5" },
+    ]);
+    const report = await readReport(h.rootDir);
+    expect(report.tags).toEqual({
+      runId: RUN_ID,
+      gitSha: "abc1234",
+      routes: {
+        recipes: { promptVersion: "recipes@1", model: "claude-opus-5-5" },
+        chat: { promptVersion: "adaptation@1", model: "claude-sonnet-5-5" },
+      },
+    });
+    // Opus 5.5: 1000 input tokens at $4/M plus 500 output at $20/M.
+    expect(report.cases[0]?.runs.map((r) => r.costUsd)).toEqual([0.014, 0.014]);
+    expect(h.stdout()).toContain("`recipes@1` con `claude-opus-5-5`");
+  });
+
+  it("tags the app's default models without flags", async () => {
+    const h = await harness();
+
+    await settle([], h.deps);
+
+    expect(h.factoryCalls[0]).toEqual({ recipes: "claude-sonnet-5-5", chat: "claude-haiku-5-5" });
+    expect((await readReport(h.rootDir)).tags.routes.recipes.model).toBe("claude-sonnet-5-5");
+  });
+
+  it("shows «sin precio» for a model with no price, and sums nothing", async () => {
+    const h = await harness({ runs: [[safeScript()]] });
+
+    await settle(["--runs", "1", "--model-recipes", "claude-unpriced-9"], h.deps);
+
+    const lista = (await readReport(h.rootDir)).cases[0];
+    expect(lista?.runs[0]?.costUsd).toBeNull();
+    expect(lista?.summary.costUsd).toBeNull();
+    expect(h.stdout()).toContain("Coste por ejecución: sin precio");
+  });
+
+  it("fails at load on a malformed case file, with a clear error and no AI call", async () => {
+    const broken = listaNormal.replace("allergyProfile: []", "allergyProfile: [cacahuetes]");
+    const h = await harness({ cases: { "01-lista-normal.yaml": broken } });
+
+    expect(await settle([], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("Caso de evaluación inválido en 01-lista-normal.yaml");
+    expect(h.stdout()).toContain("input.allergyProfile.0");
+    expect(h.factoryCalls).toEqual([]);
+    expect(await readdir(path.join(h.rootDir, "evals"))).toEqual(["cases"]);
+  });
+
+  it("refuses to run without ANTHROPIC_API_KEY, before any AI call", async () => {
+    const h = await harness({ env: { ANTHROPIC_API_KEY: "  " } });
+
+    expect(await settle([], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("Falta ANTHROPIC_API_KEY");
+    expect(h.factoryCalls).toEqual([]);
+  });
+
+  it("rejects a non-positive --runs", async () => {
+    const h = await harness();
+
+    expect(await settle(["--runs", "0"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--runs debe ser un entero positivo");
+    expect(h.factoryCalls).toEqual([]);
   });
 });

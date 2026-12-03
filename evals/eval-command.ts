@@ -193,11 +193,18 @@ function nonBlank(value: string | undefined): string | undefined {
 
 /** `2026-12-03T10:15:00.000Z` → `20261203T101500Z`. */
 function compactTimestamp(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, "Z").replace(/[-:]/g, "");
+  return date
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z")
+    .replace(/[-:]/g, "");
 }
 
 /** Maps `items` with at most `limit` in flight, starting them in order. Results keep `items`' order. */
-async function pool<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+async function pool<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   async function worker(): Promise<void> {
