@@ -137,17 +137,6 @@ export async function validateWithCorrection<T>(
   }
 }
 
-/**
- * One AI call and its validation, with one correction call when the output is
- * invalid. `call` receives the correction on the second call only.
- */
-export async function validatedCall<T>(
-  call: (correction?: string) => Promise<CallResult>,
-  options: Omit<ValidationOptions<T>, "correct">,
-): Promise<Validated<T>> {
-  return validateWithCorrection(await call(), { ...options, correct: call });
-}
-
 /** The unrecognised-ingredients counter, shared by proposals and Adaptations. No attributes (ADR 0003). */
 export function createUnrecognisedIngredientsCounter(meter: Meter): Counter {
   return meter.createCounter("quecomemos.recipe.unrecognised_ingredients", {

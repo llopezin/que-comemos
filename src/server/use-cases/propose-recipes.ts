@@ -25,10 +25,10 @@ import {
 import {
   createCallLog,
   createUnrecognisedIngredientsCounter,
-  validatedCall,
   type CallLog,
   type Logged,
   type ValidationFailure,
+  validateWithCorrection,
 } from "./validated-call";
 
 export interface ProposeRecipesDeps {
@@ -100,16 +100,13 @@ async function propose(
    * each card run through the Allergen Check.
    */
   async function proposeChecked(input: ProposeRecipesInput): Promise<Checked> {
-    const validated = await validatedCall(
-      (correction) =>
-        calls.call((options) =>
-          aiClient.proposeRecipes(
-            correction === undefined ? input : { ...input, correction },
-            options,
-          ),
-        ),
-      { schema: modelOutputSchema, schemaFailures: counters.schemaFailures },
-    );
+    const first = await calls.call((options) => aiClient.proposeRecipes(input, options));
+    const validated = await validateWithCorrection(first, {
+      schema: modelOutputSchema,
+      schemaFailures: counters.schemaFailures,
+      correct: (correction) =>
+        calls.call((options) => aiClient.proposeRecipes({ ...input, correction }, options)),
+    });
     if (!validated.ok) return validated;
     const set = checkSet(validated.output.cards, request.allergyProfile);
     counters.allergenRejections.add(set.discarded);
