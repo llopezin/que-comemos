@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { ProfileEntryId } from "../shared/allergens";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../shared/ingredient-list";
+import { AllergyProfileChecklist } from "./AllergyProfileChecklist";
 import type { Api, HealthStatus } from "./api";
 import { IngredientListForm } from "./IngredientListForm";
 import { ProposalsView } from "./ProposalsView";
+import { useAllergyProfile } from "./useAllergyProfile";
 import { useProposals, type ProposalsState } from "./useProposals";
-
-/** The Allergy Profile until the profile checklist lands. */
-const NO_ALLERGIES: readonly ProfileEntryId[] = [];
 
 export interface AppProps {
   api: Api;
@@ -21,7 +19,8 @@ export function App({ api }: AppProps) {
   /** The list as last sent: the server's answer about it is shown only until it changes. */
   const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
-  const allergies = NO_ALLERGIES;
+  const allergyProfile = useAllergyProfile();
+  const allergies = allergyProfile.profile;
 
   function propose() {
     if (isBlank(ingredients)) {
@@ -61,6 +60,7 @@ export function App({ api }: AppProps) {
         </section>
         <section aria-labelledby="allergy-profile-heading">
           <h2 id="allergy-profile-heading">Alergias e intolerancias</h2>
+          <AllergyProfileChecklist profile={allergies} onToggle={allergyProfile.toggle} />
         </section>
       </aside>
       <main className="mesa-main">
