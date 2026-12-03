@@ -109,4 +109,21 @@ describe("the Ingredient List field", () => {
     });
     expect(ai.calls).toEqual([]);
   });
+
+  it("clears the inline message once the list is edited", async () => {
+    const user = userEvent.setup();
+    renderWithAi();
+
+    await user.click(proponer());
+    screen.getByText("Escribe al menos un ingrediente.");
+    await user.type(list(), "huevos");
+    expect(screen.queryByText("Escribe al menos un ingrediente.")).toBeNull();
+
+    await user.clear(list());
+    await user.paste("a".repeat(1001));
+    await user.click(proponer());
+    await screen.findByText(/^La lista es demasiado larga/);
+    await user.type(list(), "{Backspace}");
+    expect(screen.queryByText(/^La lista es demasiado larga/)).toBeNull();
+  });
 });

@@ -18,6 +18,8 @@ export function App({ api }: AppProps) {
   const serverHealth = useServerHealth(api);
   const [ingredients, setIngredients] = useState("");
   const [emptyListTried, setEmptyListTried] = useState(false);
+  /** The list as last sent: the server's answer about it is shown only until it changes. */
+  const [sentIngredients, setSentIngredients] = useState<string>();
   const proposals = useProposals(api);
   const allergies = NO_ALLERGIES;
 
@@ -27,6 +29,7 @@ export function App({ api }: AppProps) {
       return;
     }
     setEmptyListTried(false);
+    setSentIngredients(ingredients);
     proposals.propose({ ingredients, allergies });
   }
 
@@ -42,9 +45,18 @@ export function App({ api }: AppProps) {
           <h2 id="ingredient-list-heading">Lo que tienes</h2>
           <IngredientListForm
             value={ingredients}
-            onChange={setIngredients}
+            onChange={(value) => {
+              setIngredients(value);
+              setEmptyListTried(false);
+            }}
             onSubmit={propose}
-            message={emptyListTried ? EMPTY_LIST : tooLongMessage(proposals.state, ingredients)}
+            message={
+              emptyListTried
+                ? EMPTY_LIST
+                : ingredients === sentIngredients
+                  ? tooLongMessage(proposals.state, ingredients)
+                  : undefined
+            }
           />
         </section>
         <section aria-labelledby="allergy-profile-heading">
@@ -65,7 +77,7 @@ export function App({ api }: AppProps) {
 
 const EMPTY_LIST = "Escribe al menos un ingrediente.";
 
-/** The server's too-long answer, counted on the list as it is now. */
+/** The server's too-long answer about the list that was sent. */
 function tooLongMessage(state: ProposalsState, ingredients: string): string | undefined {
   if (state.status !== "settled" || state.outcome.type !== "validation") return undefined;
   const { error } = state.outcome;
