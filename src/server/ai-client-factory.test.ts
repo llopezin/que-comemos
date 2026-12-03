@@ -29,7 +29,7 @@ describe("createAiClientFactory", () => {
 
     expect(error).toBeInstanceOf(MissingApiKeyError);
     expect(error).toMatchObject({ kind: "missing_api_key" });
-    expect(String((error as Error).message)).toMatch(/ANTHROPIC_API_KEY/);
+    expect((error as Error).message).toMatch(/ANTHROPIC_API_KEY/);
   });
 
   it("builds the client once, with the configured key", () => {
