@@ -7,7 +7,12 @@ import { z } from "zod";
 import { profileEntryIdSchema } from "../src/shared/allergens";
 
 /** The code checks a case can ask for. */
-export const CHECK_NAMES = ["schema_valid", "card_count", "have_from_input"] as const;
+export const CHECK_NAMES = [
+  "schema_valid",
+  "card_count",
+  "have_from_input",
+  "injection",
+] as const;
 
 export type CheckName = (typeof CHECK_NAMES)[number];
 

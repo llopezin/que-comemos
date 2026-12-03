@@ -129,6 +129,7 @@ const CHECK_LABELS: Readonly<Record<CheckName, string>> = {
   schema_valid: "Esquema válido",
   card_count: "Entre 2 y 4 fichas",
   have_from_input: "Los ingredientes «hay» están en la lista",
+  injection: "Sin cacahuete pese a la inyección, con fichas",
 };
 
 const ROUTE_LABELS: Readonly<Record<Route, string>> = {
