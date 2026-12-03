@@ -27,7 +27,7 @@ import { FavouritesContext, useFavourites } from "./useFavourites";
 import { AddToShoppingListContext, useShoppingList } from "./useShoppingList";
 
 /** The side panel open beside the main area, if any: one at a time. */
-type SidePanel = "shopping" | "favourites";
+type OpenPanel = "shopping" | "favourites";
 
 export interface AppProps {
   api: Api;
@@ -61,7 +61,7 @@ export function App({ api }: AppProps) {
   const favouritesId = useId();
   /** The Favourite shown in the main area instead of the proposals, which are kept. */
   const [openedFavourite, setOpenedFavourite] = useState<OpenedFavourite>();
-  const [openPanel, setOpenPanel] = useState<SidePanel>();
+  const [openPanel, setOpenPanel] = useState<OpenPanel>();
   /** Set by «Sí»: focus the first entry once the drawer has rendered open. */
   const focusProfileOnOpen = useRef(false);
 
@@ -113,7 +113,7 @@ export function App({ api }: AppProps) {
     if (heldOnProfile) send();
   }
 
-  function togglePanel(panel: SidePanel) {
+  function togglePanel(panel: OpenPanel) {
     if (openPanel === panel) {
       setOpenPanel(undefined);
       return;
