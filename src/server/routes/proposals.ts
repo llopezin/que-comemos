@@ -4,10 +4,18 @@ import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { allergyProfileSchema } from "../../shared/allergens";
 import { codePointLength, INGREDIENT_LIST_MAX, isBlank } from "../../shared/ingredient-list";
-import type { ProposalsEvent, ValidationError } from "../../shared/proposals";
+import type {
+  AiUnavailableError,
+  ProposalsErrorKind,
+  ProposalsEvent,
+  ValidationError,
+} from "../../shared/proposals";
+import { AiClientError, type AiClient, type AiClientErrorKind } from "../ai-client";
+import { MissingApiKeyError } from "../ai-client-factory";
 import type { AppDeps } from "../deps";
 import {
   proposeRecipes,
+  type Proposal,
   type ProposalOutcome,
   type ProposeRecipesRequest,
 } from "../use-cases/propose-recipes";
@@ -25,20 +33,53 @@ export function proposalsRoute(deps: AppDeps) {
     // 2. The IP floor (429) goes here.
 
     // 3. Build the AI Client (503 on MissingApiKeyError), before any stream.
-    const aiClient = deps.aiClientFactory();
+    let aiClient: AiClient;
+    try {
+      aiClient = deps.aiClientFactory();
+    } catch (error) {
+      if (!(error instanceof MissingApiKeyError)) throw error;
+      return c.json({ error: "ai_unavailable" } satisfies AiUnavailableError, 503);
+    }
 
     // 4. Stream. The request's signal aborts the use case and the AI call.
     const signal = c.req.raw.signal;
     const meter = deps.meterProvider.getMeter(METER_NAME);
     return streamSSE(c, async (stream) => {
-      const { outcome } = await proposeRecipes({ aiClient, meter }, validated.request, signal);
-      const { event, data } = toEvent(outcome);
-      await stream.writeSSE({ event, data: JSON.stringify(data) });
+      const event = await settle(() =>
+        proposeRecipes({ aiClient, meter }, validated.request, signal),
+      );
+      // No event on an abort: the client is gone. Any other throw closes the
+      // stream with no terminal event, which the client reads as a cut.
+      if (event === undefined) return;
+      await stream.writeSSE({ event: event.event, data: JSON.stringify(event.data) });
     });
   });
 
   return route;
 }
+
+/** The proposal's terminal event, an AI Client failure mapped to one, or none after an abort. */
+async function settle(propose: () => Promise<Proposal>): Promise<ProposalsEvent | undefined> {
+  try {
+    return toEvent((await propose()).outcome);
+  } catch (error) {
+    if (!(error instanceof AiClientError)) throw error;
+    const kind = ERROR_KINDS[error.kind];
+    return kind === undefined ? undefined : { event: "error", data: { kind } };
+  }
+}
+
+/** What the Person is told about each AI Client failure. `aborted` has no event. */
+const ERROR_KINDS: Record<AiClientErrorKind, ProposalsErrorKind | undefined> = {
+  rate_limited: "overloaded",
+  overloaded: "overloaded",
+  server_error: "overloaded",
+  rejected_request: "overloaded",
+  stream_interrupted: "overloaded",
+  timeout: "timeout",
+  stalled: "timeout",
+  aborted: undefined,
+};
 
 function toEvent(outcome: ProposalOutcome): ProposalsEvent {
   switch (outcome.type) {

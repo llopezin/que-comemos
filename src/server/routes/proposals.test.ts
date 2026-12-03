@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { createFakeAiClient, type Script } from "../../../test/support/fake-ai-client";
-import { cards, success } from "../../../test/support/scenarios";
+import { createFakeAiClient, fail, type Script } from "../../../test/support/fake-ai-client";
+import {
+  aiClientFailure,
+  cards,
+  invalidTwice,
+  refusal,
+  success,
+} from "../../../test/support/scenarios";
+import type { AiClientErrorKind } from "../ai-client";
+import { MissingApiKeyError } from "../ai-client-factory";
 import { testDeps } from "../../../test/support/server-deps";
 import { readSseEvents } from "../../../test/support/sse";
 import { createApp } from "../app";
@@ -182,5 +190,90 @@ describe("POST /api/proposals, input validation (row 12)", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ field: "ingredients", reason: "empty" });
     expect(ai.calls).toHaveLength(0);
+  });
+});
+
+describe("POST /api/proposals, AI Client failures (rows 3 and 4)", () => {
+  it.each<[AiClientErrorKind, string]>([
+    ["rate_limited", "overloaded"],
+    ["overloaded", "overloaded"],
+    ["server_error", "overloaded"],
+    ["rejected_request", "overloaded"],
+    ["stream_interrupted", "overloaded"],
+    ["timeout", "timeout"],
+    ["stalled", "timeout"],
+  ])("maps %s to an error event of kind %s", async (failure, kind) => {
+    const scenario = aiClientFailure(failure);
+    const { app } = setup(scenario.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: scenario.ingredients, allergies: scenario.allergies }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(readSseEvents(await res.text())).toEqual([{ event: "error", data: { kind } }]);
+  });
+
+  it("sends no event when the call was aborted: the client is gone", async () => {
+    const { app } = setup([[fail("aborted")]]);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: [] }),
+    );
+
+    expect(readSseEvents(await res.text())).toEqual([]);
+  });
+});
+
+describe("POST /api/proposals, invalid output and refusal (rows 6 and 8)", () => {
+  it.each([
+    ["invalid output twice", invalidTwice, "invalid_output"],
+    ["a refusal", refusal, "refusal"],
+  ])("maps %s to an error event", async (_case, scenario, kind) => {
+    const { app } = setup(scenario.scripts);
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: scenario.ingredients, allergies: scenario.allergies }),
+    );
+
+    expect(readSseEvents(await res.text())).toEqual([{ event: "error", data: { kind } }]);
+  });
+});
+
+describe("POST /api/proposals, no API key", () => {
+  it("answers 503 ai_unavailable before any stream", async () => {
+    const app = createApp(
+      testDeps({
+        aiClientFactory: () => {
+          throw new MissingApiKeyError();
+        },
+      }),
+    );
+
+    const res = await app.request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: [] }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(await res.json()).toEqual({ error: "ai_unavailable" });
+  });
+
+  it("still validates the body first", async () => {
+    const app = createApp(
+      testDeps({
+        aiClientFactory: () => {
+          throw new MissingApiKeyError();
+        },
+      }),
+    );
+
+    const res = await app.request("/api/proposals", post({ ingredients: "", allergies: [] }));
+
+    expect(res.status).toBe(400);
   });
 });
