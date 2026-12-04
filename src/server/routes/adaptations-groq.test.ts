@@ -57,8 +57,9 @@ function asStream(script: Script): CannedResponse {
         chunks.push(chunk({ toolCalls: [{ index: 0, arguments: part }] }));
       }
     } else if (step.type === "done") {
+      // The fake's plain `done()` is an `end_turn`; Groq ends a tool call with `tool_calls`.
       const hasTool = script.some((s) => s.type === "output_started");
-      const stopReason = step.stopReason ?? (hasTool ? "tool_use" : "end_turn");
+      const stopReason = hasTool && step.stopReason === "end_turn" ? "tool_use" : step.stopReason;
       finishReason = FINISH_REASONS[stopReason];
       if (finishReason === undefined)
         throw new Error(`Groq has no finish reason for ${stopReason}`);
