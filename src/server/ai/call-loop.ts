@@ -66,8 +66,11 @@ export interface AttemptContext {
   eventHandled(): void;
   /** The first text or output chunk arrived. Later calls are ignored. */
   firstChunk(): void;
-  /** This attempt's usage so far; the latest value wins. */
-  usage(usage: Usage): void;
+  /**
+   * This attempt's usage so far; the latest value wins. `estimated` marks a
+   * usage the provider didn't report, for an attempt that may end without it.
+   */
+  usage(usage: Usage, options?: { estimated?: boolean }): void;
 }
 
 /** What a successful attempt read. `output` is the provider's own. */
@@ -169,6 +172,8 @@ export async function* callModel<Output>(
   const startedAt = loop.clock.now().getTime();
 
   let usage: Usage = ZERO_USAGE;
+  /** Whether any attempt's usage in `usage` is an estimate. */
+  let usageEstimated = false;
   let attempts = 0;
   let delayMs = 0;
   let yielded = false;
@@ -196,13 +201,15 @@ export async function* callModel<Output>(
           }
         }
         usage = addUsage(usage, success.result.usage);
+        usageEstimated ||= success.usageEstimated;
         break;
       } catch (error) {
         const failure =
           error instanceof FailedAttempt
             ? error
-            : new FailedAttempt("stream_interrupted", ZERO_USAGE, undefined);
+            : new FailedAttempt("stream_interrupted", ZERO_USAGE, false, undefined);
         usage = addUsage(usage, failure.usage);
+        usageEstimated ||= failure.usageEstimated;
         // After the first event, the reply is cut, never retried.
         if (yielded) throw new AiClientError(afterFirstEvent(failure.kind), { attempts, usage });
         const next = nextStep(loop, failure, attempts);
@@ -218,7 +225,7 @@ export async function* callModel<Output>(
       }
     }
   } catch (error) {
-    endChatWithError(loop, chat, error, { startedAt, shared });
+    endChatWithError(loop, chat, error, { startedAt, shared, usageEstimated });
     chatEnded = true;
     throw error;
   } finally {
@@ -227,6 +234,7 @@ export async function* callModel<Output>(
       endChatWithError(loop, chat, new AiClientError("aborted", { attempts, usage }), {
         startedAt,
         shared,
+        usageEstimated,
       });
     }
   }
@@ -241,6 +249,7 @@ export async function* callModel<Output>(
     ...usageAttributes(usage),
     [ATTR.attempt]: attempts,
     ...(cost === undefined ? {} : { [ATTR.costEstimated]: cost }),
+    ...(usageEstimated ? { [ATTR.usageEstimated]: true } : {}),
   });
   if (firstChunkAt !== undefined) {
     const firstChunk = (firstChunkAt - startedAt) / 1000;
@@ -256,6 +265,7 @@ export async function* callModel<Output>(
 interface Success<Output> {
   result: AttemptResult<Output>;
   firstChunkAt: number | undefined;
+  usageEstimated: boolean;
 }
 
 /** A failed attempt as the retry loop sees it. */
@@ -264,6 +274,7 @@ class FailedAttempt extends Error {
     readonly kind: AiClientErrorKind,
     /** This attempt's usage only. */
     readonly usage: Usage,
+    readonly usageEstimated: boolean,
     readonly retryAfterMs: number | undefined,
   ) {
     super(`attempt failed: ${kind}`);
@@ -356,6 +367,7 @@ async function* runAttempt<Output>(
     options.chatContext,
   );
   let usage: Usage = ZERO_USAGE;
+  let usageEstimated = false;
   let firstChunkAt: number | undefined;
   let phase: StreamPhase = "request";
 
@@ -390,8 +402,9 @@ async function* runAttempt<Output>(
     firstChunk: () => {
       firstChunkAt ??= loop.clock.now().getTime();
     },
-    usage: (latest) => {
+    usage: (latest, options) => {
       usage = latest;
+      usageEstimated = options?.estimated === true;
     },
   };
 
@@ -401,8 +414,9 @@ async function* runAttempt<Output>(
     else arm(plan.timing.responseTimeoutMs, "timeout");
     const result = yield* plan.attempt(attemptContext);
     usage = result.usage;
+    usageEstimated = result.usageEstimated === true;
     phase = "done";
-    return { result, firstChunkAt };
+    return { result, firstChunkAt, usageEstimated };
   } catch (error) {
     // The caller first, then our timers: both surface as an abort, or as a quiet end.
     const failure = plan.signal.aborted
@@ -426,12 +440,13 @@ async function* runAttempt<Output>(
       loop.instruments.recordAttemptError(errorType, options.shared);
     }
     if (failure.kind === "rejected_request") plan.provider.logRejected(loop.logger, failure);
-    throw new FailedAttempt(failure.kind, usage, retryAfterMs);
+    throw new FailedAttempt(failure.kind, usage, usageEstimated, retryAfterMs);
   } finally {
     clearTimeout(timer);
     span.setAttribute(ATTR.streamPhase, phase);
     const cost = estimateCost(plan.model, usage);
     if (cost !== undefined) span.setAttribute(ATTR.costEstimated, cost);
+    if (usageEstimated) span.setAttribute(ATTR.usageEstimated, true);
     loop.instruments.recordUsage(usage, cost, options.shared);
     span.end();
   }
@@ -441,10 +456,15 @@ function endChatWithError(
   loop: CallLoop,
   chat: Span,
   error: unknown,
-  { startedAt, shared }: { startedAt: number; shared: Attributes },
+  {
+    startedAt,
+    shared,
+    usageEstimated,
+  }: { startedAt: number; shared: Attributes; usageEstimated: boolean },
 ): void {
   const kind = error instanceof AiClientError ? error.kind : "stream_interrupted";
   chat.setAttribute(ATTR.responseFinishReasons, ["error"]);
+  if (usageEstimated) chat.setAttribute(ATTR.usageEstimated, true);
   if (error instanceof AiClientError) {
     chat.setAttributes({
       [ATTR.attempt]: error.attempts,

@@ -263,6 +263,11 @@ async function* completionAttempt(
     // The body is read under the same signal, so the whole-response timer covers it.
     text = await response.text();
   } catch (error) {
+    // Aborted by the caller or the timer before the response: Groq may have
+    // worked on it all the same, and reports nothing.
+    if (context.signal.aborted) {
+      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
+    }
     // A connection error, or an abort: the loop tells the caller's abort and its timer apart.
     throw new AttemptFailure("stream_interrupted", { errorType: errorName(error) });
   }
@@ -281,6 +286,32 @@ async function* completionAttempt(
     responseId: completion.id,
     responseModel: completion.model,
   };
+}
+
+/**
+ * A usage Groq didn't report, for an attempt that ended without it: input is
+ * the request's message characters ÷ 4, output the characters received
+ * (text, tool arguments and reasoning) ÷ 4, both rounded up. All input counts
+ * as uncached.
+ */
+function estimateUsage(inputChars: number, outputChars: number): Usage {
+  return {
+    inputTokens: Math.ceil(inputChars / 4),
+    outputTokens: Math.ceil(outputChars / 4),
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+  };
+}
+
+/** Characters of a request's message contents. */
+function messageChars(request: Record<string, unknown>): number {
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  let chars = 0;
+  for (const message of messages) {
+    const content = asObject(message)?.content;
+    if (typeof content === "string") chars += content.length;
+  }
+  return chars;
 }
 
 function errorName(error: unknown): string {
