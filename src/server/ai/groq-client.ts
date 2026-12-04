@@ -15,7 +15,6 @@
 // stall timers.
 import type { Attributes, MeterProvider, TracerProvider } from "@opentelemetry/api";
 import {
-  ZERO_USAGE,
   type AdaptRecipeInput,
   type AiCallOptions,
   type AiClient,
