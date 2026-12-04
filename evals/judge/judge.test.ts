@@ -13,7 +13,7 @@ import {
   type CannedResponse,
 } from "../../test/support/anthropic-sse";
 import { cards } from "../../test/support/scenarios";
-import { createAnthropicJudge, JudgeError, type JudgeInput } from "./judge";
+import { createAnthropicJudge, JUDGE_MODEL, JudgeError, type JudgeInput } from "./judge";
 
 const input: JudgeInput = {
   criteria: ["coherent_steps", "realistic_quantities"],
@@ -42,7 +42,10 @@ function setUp(responses: CannedResponse[]) {
     spanProcessors: [new SimpleSpanProcessor({ exporter })],
   });
   const anthropic = createFakeAnthropicFetch(responses);
-  const judge = createAnthropicJudge("sk-test", { tracerProvider, fetch: anthropic.fetch });
+  const judge = createAnthropicJudge("sk-test", JUDGE_MODEL, {
+    tracerProvider,
+    fetch: anthropic.fetch,
+  });
   return { judge, requests: anthropic.requests, spans: () => exporter.getFinishedSpans() };
 }
 

@@ -100,7 +100,8 @@ function setUp(runs: number, ai: CannedResponse = proposal) {
         logger: createLogger({ destination: { write: () => undefined } }),
         fetch: createFakeAnthropicFetch([ai]).fetch,
       }),
-    judge: createAnthropicJudge("sk-test", { tracerProvider, fetch: judgeFetch.fetch }),
+    judgeFor: (model) =>
+      createAnthropicJudge("sk-test", model, { tracerProvider, fetch: judgeFetch.fetch }),
     rootDir,
     clock,
     gitSha: "abc1234",

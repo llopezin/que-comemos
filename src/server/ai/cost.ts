@@ -1,13 +1,13 @@
 import type { Usage } from "../ai-client";
-import { MODEL_PRICES } from "./config";
+import { modelEntry } from "./config";
 
 /**
- * The estimated cost in USD of `usage` on `model`, from the price table.
+ * The estimated cost in USD of `usage` on `model`, from the model catalog.
  * Uses Anthropic's raw fields: `inputTokens` excludes the cache tokens.
  * `undefined` for a model with no price.
  */
 export function estimateCost(model: string, usage: Usage): number | undefined {
-  const price = MODEL_PRICES[model];
+  const price = modelEntry(model)?.price;
   if (price === undefined) return undefined;
   return (
     (usage.inputTokens * price.input +

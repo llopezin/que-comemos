@@ -14,7 +14,7 @@ import {
 } from "../../../test/support/scenarios";
 import type { AiClientErrorKind } from "../ai-client";
 import { MissingApiKeyError } from "../ai-client-factory";
-import { testDeps } from "../../../test/support/server-deps";
+import { routerDeps, testDeps } from "../../../test/support/server-deps";
 import { readSseEvents } from "../../../test/support/sse";
 import { createApp } from "../app";
 import { createDailyBudget } from "../daily-budget";
@@ -257,7 +257,7 @@ describe("POST /api/proposals, no API key", () => {
     const app = createApp(
       testDeps({
         aiClientFactory: () => {
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       }),
     );
@@ -276,7 +276,7 @@ describe("POST /api/proposals, no API key", () => {
     const app = createApp(
       testDeps({
         aiClientFactory: () => {
-          throw new MissingApiKeyError();
+          throw new MissingApiKeyError("ANTHROPIC_API_KEY");
         },
       }),
     );
@@ -284,6 +284,27 @@ describe("POST /api/proposals, no API key", () => {
     const res = await app.request("/api/proposals", post({ ingredients: "", allergies: [] }));
 
     expect(res.status).toBe(400);
+  });
+
+  it("with recipes on Groq and no GROQ_API_KEY, answers 503 and logs only the variable's name", async () => {
+    const { deps, logLines } = routerDeps(
+      { RECIPES_MODEL: "openai/gpt-oss-120b", ANTHROPIC_API_KEY: "sk-ant-secret" },
+      ["groq"],
+    );
+
+    const res = await createApp(deps).request(
+      "/api/proposals",
+      post({ ingredients: success.ingredients, allergies: [] }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "ai_unavailable" });
+    const line = logLines.find((entry) => "missingVariable" in entry);
+    expect(line).toMatchObject({ level: "warn", missingVariable: "GROQ_API_KEY" });
+    expect(Object.keys(line ?? {}).sort()).toEqual(
+      ["hostname", "level", "missingVariable", "msg", "pid", "time"].sort(),
+    );
+    expect(JSON.stringify(logLines)).not.toContain("sk-ant-secret");
   });
 });
 

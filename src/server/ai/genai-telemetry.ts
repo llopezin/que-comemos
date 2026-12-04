@@ -27,6 +27,8 @@ export const ATTR = {
   usageCacheWriteInputTokens: "gen_ai.usage.cache_write.input_tokens",
   attempt: "quecomemos.attempt",
   costEstimated: "quecomemos.cost.estimated",
+  /** Set to true when the usage is an estimate, not what the provider reported. */
+  usageEstimated: "quecomemos.usage.estimated",
   repair: "quecomemos.repair",
   errorType: "error.type",
   httpStatusCode: "http.response.status_code",

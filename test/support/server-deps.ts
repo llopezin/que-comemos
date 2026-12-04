@@ -5,13 +5,46 @@ import {
   SimpleSpanProcessor,
   TracerProvider,
 } from "@opentelemetry/sdk-trace";
-import { loadConfig } from "../../src/server/config";
+import { createAiClientFactory } from "../../src/server/ai-client-factory";
+import type { ModelProvider } from "../../src/server/ai/config";
+import { loadConfig, type Env } from "../../src/server/config";
 import type { AppDeps } from "../../src/server/deps";
 import { createLogger } from "../../src/server/logger";
 import { createFakeAiClient } from "./fake-ai-client";
 import { createTestMetrics } from "./metrics";
 
 export const TEST_CLIENT_IP = "203.0.113.7";
+
+/** A real logger whose JSON lines are kept in `lines`, parsed. */
+export function captureLogs() {
+  const lines: Record<string, unknown>[] = [];
+  const logger = createLogger({
+    destination: { write: (line: string) => lines.push(JSON.parse(line) as never) },
+  });
+  return { logger, lines };
+}
+
+/**
+ * The entry point's AI Client router over `env`, with a fake client for each
+ * provider. A provider listed in `unbuildable` throws if it is ever built.
+ */
+export function routerDeps(env: Env, unbuildable: readonly ModelProvider[] = []) {
+  const config = loadConfig(env);
+  const logs = captureLogs();
+  const builder = (provider: ModelProvider) => () => {
+    if (unbuildable.includes(provider)) throw new Error(`${provider} must not be built`);
+    return createFakeAiClient([]);
+  };
+  const deps = testDeps({
+    config,
+    logger: logs.logger,
+    aiClientFactory: createAiClientFactory(config, {
+      anthropic: builder("anthropic"),
+      groq: builder("groq"),
+    }),
+  });
+  return { deps, logLines: logs.lines };
+}
 
 export function testDeps(overrides: Partial<AppDeps> = {}): AppDeps {
   return {

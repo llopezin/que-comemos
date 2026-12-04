@@ -43,33 +43,35 @@ type Replies = Record<string, (Scores | JudgeError)[]>;
 
 function harness(replies: Replies = {}, env: Record<string, string> = { ANTHROPIC_API_KEY: "k" }) {
   const calls: JudgeInput[] = [];
+  const judgeModels: string[] = [];
   const asked = new Map<string, number>();
-  const judge: Judge = {
-    model: "claude-opus-5-5",
-    judge(input): Promise<JudgeResult> {
-      calls.push(input);
-      const n = asked.get(input.card.name) ?? 0;
-      asked.set(input.card.name, n + 1);
-      const reply = replies[input.card.name]?.[n] ?? {};
-      if (reply instanceof JudgeError) return Promise.reject(reply);
-      return Promise.resolve({
-        scores: input.criteria.map((criterion) => ({
-          criterion,
-          justification: "Porque sí.",
-          score: reply[criterion] ?? 5,
-        })),
-        usage: {
-          inputTokens: 1,
-          outputTokens: 1,
-          cacheReadInputTokens: 0,
-          cacheCreationInputTokens: 0,
-        },
-      });
-    },
+  const judgeFor = (model: string): Judge => {
+    judgeModels.push(model);
+    return { model, judge };
+  };
+  const judge: Judge["judge"] = (input): Promise<JudgeResult> => {
+    calls.push(input);
+    const n = asked.get(input.card.name) ?? 0;
+    asked.set(input.card.name, n + 1);
+    const reply = replies[input.card.name]?.[n] ?? {};
+    if (reply instanceof JudgeError) return Promise.reject(reply);
+    return Promise.resolve({
+      scores: input.criteria.map((criterion) => ({
+        criterion,
+        justification: "Porque sí.",
+        score: reply[criterion] ?? 5,
+      })),
+      usage: {
+        inputTokens: 1,
+        outputTokens: 1,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+      },
+    });
   };
   let out = "";
   const deps: CalibrateDeps = {
-    judge,
+    judgeFor,
     rootDir,
     stdout: {
       write: (text) => {
@@ -78,7 +80,7 @@ function harness(replies: Replies = {}, env: Record<string, string> = { ANTHROPI
     },
     env,
   };
-  return { deps, calls, stdout: () => out };
+  return { deps, calls, judgeModels, stdout: () => out };
 }
 
 /** `n` entries a 5-scoring judge agrees with, plus `disagreeing` it doesn't (human 2 vs judge 5). */
@@ -219,6 +221,60 @@ describe("pnpm eval:calibrate", () => {
     expect(await run([], h.deps)).toBe(2);
 
     expect(h.stdout()).toContain("Falta ANTHROPIC_API_KEY");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("calibrates Opus by default, and names it", async () => {
+    await calibrationSet(1, 0);
+    const h = harness();
+
+    expect(await run([], h.deps)).toBe(0);
+
+    expect(h.judgeModels).toEqual(["claude-opus-5-5"]);
+    expect(h.stdout()).toContain("con `claude-opus-5-5`");
+  });
+
+  it("calibrates the --judge model with only its provider's key", async () => {
+    await calibrationSet(1, 0);
+    const h = harness({}, { GROQ_API_KEY: "gsk" });
+
+    expect(await run(["--judge", "openai/gpt-oss-120b"], h.deps)).toBe(0);
+
+    expect(h.judgeModels).toEqual(["openai/gpt-oss-120b"]);
+    expect(h.calls).toHaveLength(3);
+    expect(h.stdout()).toContain("# Calibración del juez `rubric@1` con `openai/gpt-oss-120b`");
+  });
+
+  it("asks only for the judge's key, by name", async () => {
+    await calibrationSet(1, 0);
+    const h = harness({}, { ANTHROPIC_API_KEY: "k" });
+
+    expect(await run(["--judge", "openai/gpt-oss-20b"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("Falta GROQ_API_KEY.");
+    expect(h.stdout()).toContain("pnpm eval:calibrate");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("refuses a catalogued model with no judge as --judge, before any call", async () => {
+    await calibrationSet(1, 0);
+    const h = harness();
+
+    expect(await run(["--judge", "claude-sonnet-5-5"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--judge «claude-sonnet-5-5» no tiene juez");
+    expect(h.judgeModels).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+
+  it("refuses an uncatalogued --judge with a usage error, before any call", async () => {
+    await calibrationSet(1, 0);
+    const h = harness();
+
+    expect(await run(["--judge", "gpt-5"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--judge «gpt-5» no está en el catálogo de modelos");
+    expect(h.judgeModels).toEqual([]);
     expect(h.calls).toEqual([]);
   });
 });

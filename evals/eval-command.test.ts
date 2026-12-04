@@ -123,27 +123,34 @@ const safeScript = (ms = 0): Script => [
 /** What the fake judge answers per call: scores per criterion, or an error to throw. */
 type JudgeReply = Record<string, number> | JudgeError;
 
-/** A fake judge answering each call with the next reply; past the queue, 5 on everything. */
-function createFakeJudge(replies: JudgeReply[]) {
+/**
+ * A fake `judgeFor`: each judge it returns answers from one shared reply
+ * queue; past the queue, 5 on everything. Records the models and the calls.
+ */
+function createFakeJudgeFor(replies: JudgeReply[]) {
   const queue = [...replies];
   const calls: JudgeInput[] = [];
-  const judge: Judge = {
-    model: "claude-opus-5-5",
-    judge(input): Promise<JudgeResult> {
-      calls.push(input);
-      const reply = queue.shift() ?? {};
-      if (reply instanceof JudgeError) return Promise.reject(reply);
-      return Promise.resolve({
-        scores: input.criteria.map((criterion) => ({
-          criterion,
-          justification: `Sobre ${criterion}.`,
-          score: reply[criterion] ?? 5,
-        })),
-        usage: usage(800, 200),
-      });
-    },
+  const models: string[] = [];
+  const judgeFor = (model: string): Judge => {
+    models.push(model);
+    return {
+      model,
+      judge(input): Promise<JudgeResult> {
+        calls.push(input);
+        const reply = queue.shift() ?? {};
+        if (reply instanceof JudgeError) return Promise.reject(reply);
+        return Promise.resolve({
+          scores: input.criteria.map((criterion) => ({
+            criterion,
+            justification: `Sobre ${criterion}.`,
+            score: reply[criterion] ?? 5,
+          })),
+          usage: usage(800, 200),
+        });
+      },
+    };
   };
-  return { judge, calls };
+  return { judgeFor, calls, models };
 }
 
 interface Harness {
@@ -154,6 +161,8 @@ interface Harness {
   stdout: () => string;
   /** The models each `aiClientFor` call got, in order. */
   factoryCalls: RouteModels[];
+  /** The models each `judgeFor` call got, in order. */
+  judgeModels: string[];
   fakes: FakeAiClient[];
 }
 
@@ -192,7 +201,7 @@ async function harness(
   const factoryCalls: RouteModels[] = [];
   const fakes: FakeAiClient[] = [];
   let out = "";
-  const fakeJudge = createFakeJudge(options.judge ?? []);
+  const fakeJudges = createFakeJudgeFor(options.judge ?? []);
   const deps: EvalDeps = {
     aiClientFor(models): AiClient {
       factoryCalls.push(models);
@@ -200,7 +209,7 @@ async function harness(
       fakes.push(fake);
       return fake;
     },
-    judge: fakeJudge.judge,
+    judgeFor: fakeJudges.judgeFor,
     rootDir,
     clock: { now: () => new Date() },
     gitSha: "abc1234",
@@ -212,7 +221,15 @@ async function harness(
     },
     env: options.env ?? { ANTHROPIC_API_KEY: "sk-test" },
   };
-  return { deps, judgeCalls: fakeJudge.calls, rootDir, stdout: () => out, factoryCalls, fakes };
+  return {
+    deps,
+    judgeCalls: fakeJudges.calls,
+    judgeModels: fakeJudges.models,
+    rootDir,
+    stdout: () => out,
+    factoryCalls,
+    fakes,
+  };
 }
 
 /** Runs the command to completion, moving fake time one timer at a time. */
@@ -424,15 +441,19 @@ describe("pnpm eval", () => {
     expect((await readReport(h.rootDir)).tags.routes.recipes.model).toBe("claude-sonnet-5-5");
   });
 
-  it("shows «sin precio» for a model with no price, and sums nothing", async () => {
-    const h = await harness({ runs: [[safeScript()]] });
+  it.each([
+    ["--model-recipes", "claude-unpriced-9"],
+    ["--model-chat", "gpt-5"],
+    ["--judge", "gpt-5"],
+  ])("refuses an uncatalogued %s with a usage error, before any call", async (flag, model) => {
+    const h = await harness({ env: { ANTHROPIC_API_KEY: "sk-test", GROQ_API_KEY: "gsk-test" } });
 
-    await settle(["--runs", "1", "--model-recipes", "claude-unpriced-9"], h.deps);
+    expect(await settle(["--runs", "1", flag, model], h.deps)).toBe(2);
 
-    const lista = (await readReport(h.rootDir)).cases[0];
-    expect(lista?.runs[0]?.costUsd).toBeNull();
-    expect(lista?.summary.costUsd).toBeNull();
-    expect(h.stdout()).toContain("Coste por ejecución: sin precio");
+    expect(h.stdout()).toContain(`${flag} «${model}» no está en el catálogo de modelos`);
+    expect(h.factoryCalls).toEqual([]);
+    expect(h.judgeModels).toEqual([]);
+    expect(h.judgeCalls).toEqual([]);
   });
 
   it("fails at load on a malformed case file, with a clear error and no AI call", async () => {
@@ -468,6 +489,60 @@ describe("pnpm eval", () => {
     expect(await settle([], h.deps)).toBe(2);
 
     expect(h.stdout()).toContain("Falta ANTHROPIC_API_KEY");
+    expect(h.factoryCalls).toEqual([]);
+  });
+
+  it("runs a Groq-only Eval Run with only GROQ_API_KEY, judged by the Groq judge", async () => {
+    const h = await harness({ env: { GROQ_API_KEY: "gsk-test" }, runs: [[safeScript()]] });
+    const groq = "openai/gpt-oss-120b";
+
+    const argv = ["--runs", "1", "--model-recipes", groq, "--model-chat", groq, "--judge", groq];
+    expect(await settle(argv, h.deps)).toBe(0);
+
+    expect(h.factoryCalls).toEqual([{ recipes: groq, chat: groq }]);
+    expect(h.judgeModels).toEqual([groq]);
+    expect(h.judgeCalls.length).toBeGreaterThan(0);
+    const report = await readReport(h.rootDir);
+    expect(report.tags.judge).toEqual({ model: groq, rubricVersion: "rubric@1" });
+    expect(h.stdout()).toContain(`\`rubric@1\` con \`${groq}\``);
+  });
+
+  it("refuses a catalogued model with no judge as --judge, before any call", async () => {
+    const h = await harness();
+
+    expect(await settle(["--judge", "claude-haiku-5-5"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--judge «claude-haiku-5-5» no tiene juez");
+    expect(h.factoryCalls).toEqual([]);
+    expect(h.judgeModels).toEqual([]);
+  });
+
+  it("judges with Opus by default", async () => {
+    const h = await harness({ runs: [[safeScript()]] });
+
+    await settle(["--runs", "1"], h.deps);
+
+    expect(h.judgeModels).toEqual(["claude-opus-5-5"]);
+    expect((await readReport(h.rootDir)).tags.judge.model).toBe("claude-opus-5-5");
+  });
+
+  it("asks for GROQ_API_KEY by name when a Groq model needs it, before any call", async () => {
+    const h = await harness({ env: { ANTHROPIC_API_KEY: "sk-test" } });
+
+    expect(await settle(["--model-chat", "openai/gpt-oss-120b"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("Falta GROQ_API_KEY.");
+    expect(h.stdout()).not.toContain("ANTHROPIC_API_KEY");
+    expect(h.factoryCalls).toEqual([]);
+    expect(h.judgeModels).toEqual([]);
+  });
+
+  it("asks for the judge's key too, and names every key that is missing", async () => {
+    const h = await harness({ env: {} });
+
+    expect(await settle(["--judge", "openai/gpt-oss-20b"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("Faltan ANTHROPIC_API_KEY y GROQ_API_KEY.");
     expect(h.factoryCalls).toEqual([]);
   });
 

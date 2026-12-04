@@ -28,10 +28,19 @@ import {
   writeBaseline,
 } from "./baseline";
 import { CaseLoadError, loadCases, type EvalCase } from "./cases";
-import { EVALS_SCOPE, EXIT_GATE_FAILED, EXIT_OK, EXIT_USAGE, missingApiKey } from "./common";
+import {
+  EVALS_SCOPE,
+  EXIT_GATE_FAILED,
+  EXIT_OK,
+  EXIT_USAGE,
+  missingApiKeys,
+  missingApiKeysMessage,
+  uncataloguedModel,
+} from "./common";
 import { allergenGate, runChecks, shown, type RunResult } from "./checks";
 import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
-import type { Judge } from "./judge/judge";
+import { JUDGE_MODEL, type Judge } from "./judge/judge";
+import { noJudge } from "./judge/judges";
 import { RUBRIC_VERSION, type JudgeContext } from "./judge/rubric";
 import { judgeCards } from "./judging";
 import { renderReviewFile, REVIEWS_DIR, reviewSample } from "./review";
@@ -44,10 +53,13 @@ export interface RouteModels {
 }
 
 export interface EvalDeps {
-  /** Builds the AI Client for one case run. The real one is the Anthropic adapter. */
+  /** Builds the AI Client for one case run. The real one is the app's provider router. */
   aiClientFor(models: RouteModels): AiClient;
-  /** Scores the shown cards. The real one is the Anthropic judge in `judge/`. */
-  judge: Judge;
+  /**
+   * The judge that scores the shown cards, for a catalogued judge model. The
+   * real one picks the Anthropic or Groq judge in `judge/` by the model's provider.
+   */
+  judgeFor(model: string): Judge;
   /** The repo root: cases are read from and reports written under `evals/`. */
   rootDir: string;
   clock: Clock;
@@ -79,10 +91,25 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     return EXIT_USAGE;
   }
 
-  if (missingApiKey(deps.env)) {
-    deps.stdout.write(
-      "Falta ANTHROPIC_API_KEY. Las evaluaciones llaman a la API real de Claude: añade la clave a .env y vuelve a ejecutar `pnpm eval`.\n",
-    );
+  const defaults = loadAiConfig(deps.env);
+  const models: RouteModels = {
+    recipes: flags.modelRecipes ?? defaults.recipesModel,
+    chat: flags.modelChat ?? defaults.adaptationModel,
+  };
+  const judgeModel = flags.judge ?? JUDGE_MODEL;
+  const uncatalogued = [
+    uncataloguedModel("--model-recipes", models.recipes),
+    uncataloguedModel("--model-chat", models.chat),
+    uncataloguedModel("--judge", judgeModel) ?? noJudge(judgeModel),
+  ].find((error) => error !== undefined);
+  if (uncatalogued !== undefined) {
+    deps.stdout.write(`${uncatalogued}\n`);
+    return EXIT_USAGE;
+  }
+
+  const missing = missingApiKeys(deps.env, [models.recipes, models.chat, judgeModel]);
+  if (missing.length > 0) {
+    deps.stdout.write(`${missingApiKeysMessage(missing, "pnpm eval")}\n`);
     return EXIT_USAGE;
   }
 
@@ -105,11 +132,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
     cases = only;
   }
 
-  const defaults = loadAiConfig(deps.env);
-  const models: RouteModels = {
-    recipes: flags.modelRecipes ?? defaults.recipesModel,
-    chat: flags.modelChat ?? defaults.adaptationModel,
-  };
+  const judge = deps.judgeFor(judgeModel);
   const startedAt = deps.clock.now();
   const runId = `${compactTimestamp(startedAt)}-${deps.gitSha}`;
   const tags: Tags = {
@@ -119,14 +142,14 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
       recipes: { promptVersion: recipesPrompt.PROMPT_VERSION, model: models.recipes },
       chat: { promptVersion: adaptationPrompt.PROMPT_VERSION, model: models.chat },
     },
-    judge: { model: deps.judge.model, rubricVersion: RUBRIC_VERSION },
+    judge: { model: judge.model, rubricVersion: RUBRIC_VERSION },
   };
 
   const jobs = cases.flatMap((evalCase) =>
     Array.from({ length: flags.runs }, (_, i) => ({ evalCase, index: i + 1 })),
   );
   const records = await pool(jobs, CONCURRENCY, ({ evalCase, index }) =>
-    tracedRunCase(evalCase, index, runId, models, deps),
+    tracedRunCase(evalCase, index, runId, models, judge, deps),
   );
 
   const report = buildReport(
@@ -206,6 +229,7 @@ function tracedRunCase(
   index: number,
   runId: string,
   models: RouteModels,
+  judge: Judge,
   deps: EvalDeps,
 ): Promise<RunRecord> {
   const tracer = deps.tracerProvider.getTracer(EVALS_SCOPE);
@@ -226,7 +250,7 @@ function tracedRunCase(
         const spanContext = span.spanContext();
         // No SDK (no OTLP endpoint): the span is a no-op and there is no trace to open.
         const traceId = isSpanContextValid(spanContext) ? spanContext.traceId : null;
-        return { ...(await runCase(evalCase, index, models, deps)), traceId };
+        return { ...(await runCase(evalCase, index, models, judge, deps)), traceId };
       } catch (error) {
         span.setStatus({ code: SpanStatusCode.ERROR });
         throw error;
@@ -246,6 +270,7 @@ async function runCase(
   evalCase: EvalCase,
   index: number,
   models: RouteModels,
+  judge: Judge,
   deps: EvalDeps,
 ): Promise<Omit<RunRecord, "traceId">> {
   const timed = timeAiClient(deps.aiClientFor(models), deps.clock);
@@ -278,7 +303,7 @@ async function runCase(
   const { cardsShown, discarded } = shown(result);
   // Each shown card is judged; an adapted card against the request and its seed card.
   const { judged, judgeUsage } = await judgeCards(
-    deps.judge,
+    judge,
     evalCase.criteria.judge,
     cardsShown,
     judgeContext(evalCase),
@@ -293,7 +318,8 @@ async function runCase(
     discarded,
     cardsShown,
     usage,
-    costUsd: estimateCost(models[input.route], usage) ?? null,
+    // The command refused an uncatalogued model, so the price is always there.
+    costUsd: estimateCost(models[input.route], usage) ?? 0,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
@@ -320,6 +346,7 @@ export const EVAL_OPTIONS = {
   runs: { type: "string" },
   "model-recipes": { type: "string" },
   "model-chat": { type: "string" },
+  judge: { type: "string" },
   "update-baseline": { type: "boolean" },
   case: { type: "string" },
 } as const;
@@ -328,6 +355,8 @@ interface Flags {
   runs: number;
   modelRecipes: string | undefined;
   modelChat: string | undefined;
+  /** `--judge <model>`: the judge model; Opus by default. */
+  judge: string | undefined;
   /** `--update-baseline`: make this run the Baseline if the gate passed. */
   updateBaseline: boolean;
   /** `--case <id>`: run only that case. */
@@ -357,6 +386,7 @@ function parseFlags(argv: readonly string[]): Flags | string {
     runs,
     modelRecipes: nonBlank(values["model-recipes"]),
     modelChat: nonBlank(values["model-chat"]),
+    judge: nonBlank(values.judge),
     updateBaseline: values["update-baseline"] ?? false,
     caseId: nonBlank(values.case),
   };

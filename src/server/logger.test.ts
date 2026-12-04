@@ -26,7 +26,7 @@ describe("createLogger", () => {
     ]);
   });
 
-  it("redacts auth headers and the API key", () => {
+  it("redacts auth headers and the API keys", () => {
     const { logger, output } = captureLogger();
 
     logger.info(
@@ -38,8 +38,9 @@ describe("createLogger", () => {
             cookie: "qc_pid=secret-cookie",
           },
         },
-        config: { anthropicApiKey: "sk-ant-config-key" },
+        config: { anthropicApiKey: "sk-ant-config-key", groqApiKey: "gsk-config-key" },
         anthropicApiKey: "sk-ant-top-level-key",
+        groqApiKey: "gsk-top-level-key",
       },
       "request",
     );
@@ -50,6 +51,8 @@ describe("createLogger", () => {
     expect(text).not.toContain("secret-cookie");
     expect(text).not.toContain("sk-ant-config-key");
     expect(text).not.toContain("sk-ant-top-level-key");
+    expect(text).not.toContain("gsk-config-key");
+    expect(text).not.toContain("gsk-top-level-key");
     expect(JSON.parse(text)).toMatchObject({ msg: "request" });
   });
 

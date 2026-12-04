@@ -111,7 +111,7 @@ describe("api.adaptRecipe", () => {
   it("resolves to unavailable on the 503", async () => {
     const { fetch } = inProcess([], {
       aiClientFactory: () => {
-        throw new MissingApiKeyError();
+        throw new MissingApiKeyError("ANTHROPIC_API_KEY");
       },
     });
     const { api, onEvent } = setup(fetch);

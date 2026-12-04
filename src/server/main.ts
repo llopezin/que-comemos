@@ -6,7 +6,7 @@ import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
-import { createAnthropicAiClient } from "./ai/anthropic-client";
+import { realClientBuilders } from "./ai/adapters";
 import { createAiClientFactory } from "./ai-client-factory";
 import { createApp } from "./app";
 import { loadProcessConfig } from "./env";
@@ -31,15 +31,17 @@ const app = createApp({
   clientIp: (c) => getConnInfo(c).remote.address ?? "unknown",
   logger,
   fetch: globalThis.fetch,
-  // The only place the real AI Client is constructed. Tests never reach it.
-  aiClientFactory: createAiClientFactory(config, (apiKey) =>
-    createAnthropicAiClient(apiKey, {
+  // The only place the real AI Clients are constructed. Tests never reach it.
+  aiClientFactory: createAiClientFactory(
+    config,
+    realClientBuilders({
       config,
       clock,
       random,
       tracerProvider,
       meterProvider,
       logger,
+      fetch: globalThis.fetch,
     }),
   ),
 });

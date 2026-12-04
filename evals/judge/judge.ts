@@ -1,8 +1,9 @@
 // The model judge: scores one Recipe Card 1–5 on each criterion its case
-// applies. The real one is a small Anthropic SDK client of its own, never the
-// app's AI Client, which stays the app's only Claude path.
+// applies. This is the Anthropic one, a small SDK client of its own, never the
+// app's AI Client, which stays the app's only Claude path. The Groq one is in
+// `groq-judge.ts`.
 import Anthropic from "@anthropic-ai/sdk";
-import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
+import { SpanStatusCode, type Tracer, type TracerProvider } from "@opentelemetry/api";
 import type { Usage } from "../../src/server/ai-client";
 import type { ModelRecipeCard } from "../../src/shared/recipes";
 import { EVALS_SCOPE } from "../common";
@@ -57,10 +58,12 @@ export class JudgeError extends Error {
 }
 
 export const JUDGE_MODEL = "claude-opus-5-5";
-/** Covers medium-effort thinking plus three short justifications. */
-const MAX_TOKENS = 8000;
-const MAX_RETRIES = 2;
-const TIMEOUT_MS = 120_000;
+/** Covers medium-effort thinking plus three short justifications. Every judge shares it. */
+export const JUDGE_MAX_TOKENS = 8000;
+/** Retries after the first attempt, on any judge. */
+export const JUDGE_MAX_RETRIES = 2;
+/** Per attempt, on any judge. */
+export const JUDGE_TIMEOUT_MS = 120_000;
 
 export interface AnthropicJudgeDeps {
   tracerProvider: TracerProvider;
@@ -68,67 +71,92 @@ export interface AnthropicJudgeDeps {
   fetch?: typeof globalThis.fetch;
 }
 
-export function createAnthropicJudge(apiKey: string, deps: AnthropicJudgeDeps): Judge {
+/** A judge on a Claude model. `--judge` accepts only the calibrated Opus judge, `JUDGE_MODEL`. */
+export function createAnthropicJudge(
+  apiKey: string,
+  model: string,
+  deps: AnthropicJudgeDeps,
+): Judge {
   // Built on the first call, so a missing key is reported by the command, not the SDK.
   let anthropic: Anthropic | undefined;
   const tracer = deps.tracerProvider.getTracer(EVALS_SCOPE);
 
   return {
-    model: JUDGE_MODEL,
+    model,
     async judge(input, signal) {
       anthropic ??= new Anthropic({
         apiKey,
-        maxRetries: MAX_RETRIES,
-        timeout: TIMEOUT_MS,
+        maxRetries: JUDGE_MAX_RETRIES,
+        timeout: JUDGE_TIMEOUT_MS,
         // Our own span only: the SDK's would sit beside it and could carry content.
         openTelemetry: false,
         ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
       });
       const client = anthropic;
-      return tracer.startActiveSpan(
-        "eval.judge",
-        {
-          attributes: {
-            "gen_ai.operation.name": "chat",
-            "gen_ai.provider.name": "anthropic",
-            "gen_ai.request.model": JUDGE_MODEL,
-            "gen_ai.request.max_tokens": MAX_TOKENS,
-            "quecomemos.eval.rubric_version": RUBRIC_VERSION,
-            "quecomemos.eval.judge.criteria": [...input.criteria],
-          },
-        },
-        async (span) => {
-          try {
-            const result = await callJudge(client, input, signal);
-            span.setAttributes({
-              "gen_ai.usage.input_tokens": result.usage.inputTokens,
-              "gen_ai.usage.output_tokens": result.usage.outputTokens,
-            });
-            return result;
-          } catch (error) {
-            const judgeError = toJudgeError(error);
-            span.setAttribute("error.type", judgeError.kind);
-            span.setStatus({ code: SpanStatusCode.ERROR, message: judgeError.kind });
-            throw judgeError;
-          } finally {
-            span.end();
-          }
-        },
+      return inJudgeSpan(
+        tracer,
+        { provider: "anthropic", model, criteria: input.criteria },
+        () => callJudge(client, model, input, signal),
+        toJudgeError,
       );
     },
   };
 }
 
+/**
+ * Runs one judge call inside its `eval.judge` span, the same on every judge:
+ * the request's ids and the reply's token counts, never content (ADR 0003).
+ * Any failure leaves as a `JudgeError`, through the judge's own `toJudgeError`.
+ */
+export function inJudgeSpan(
+  tracer: Tracer,
+  call: { provider: string; model: string; criteria: readonly JudgeCriterion[] },
+  judge: () => Promise<JudgeResult>,
+  toJudgeError: (error: unknown) => JudgeError,
+): Promise<JudgeResult> {
+  return tracer.startActiveSpan(
+    "eval.judge",
+    {
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": call.provider,
+        "gen_ai.request.model": call.model,
+        "gen_ai.request.max_tokens": JUDGE_MAX_TOKENS,
+        "quecomemos.eval.rubric_version": RUBRIC_VERSION,
+        "quecomemos.eval.judge.criteria": [...call.criteria],
+      },
+    },
+    async (span) => {
+      try {
+        const result = await judge();
+        span.setAttributes({
+          "gen_ai.usage.input_tokens": result.usage.inputTokens,
+          "gen_ai.usage.output_tokens": result.usage.outputTokens,
+        });
+        return result;
+      } catch (error) {
+        const judgeError = toJudgeError(error);
+        span.setAttribute("error.type", judgeError.kind);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: judgeError.kind });
+        throw judgeError;
+      } finally {
+        span.end();
+      }
+    },
+  );
+}
+
 async function callJudge(
   anthropic: Anthropic,
+  model: string,
   input: JudgeInput,
   signal: AbortSignal,
 ): Promise<JudgeResult> {
   const message = await anthropic.messages
     .stream(
       {
-        model: JUDGE_MODEL,
-        max_tokens: MAX_TOKENS,
+        model,
+        max_tokens: JUDGE_MAX_TOKENS,
         system,
         messages: [{ role: "user", content: render(input) }],
         output_config: {
@@ -158,7 +186,7 @@ async function callJudge(
 }
 
 /** The scores, exactly one per criterion asked; anything else is `invalid_output`. */
-function parseScores(text: string, criteria: readonly JudgeCriterion[]): CriterionScore[] {
+export function parseScores(text: string, criteria: readonly JudgeCriterion[]): CriterionScore[] {
   let data: unknown;
   try {
     data = JSON.parse(text);

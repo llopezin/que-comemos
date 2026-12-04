@@ -46,14 +46,15 @@ describe("GET /api/health", () => {
     expect(await res.json()).toEqual({ status: "ok" });
   });
 
-  it("answers with the entry point's AI Client factory and no key", async () => {
+  it("answers with the entry point's AI Client factory and neither key", async () => {
     const config = loadConfig({});
+    const notBuilt = () => {
+      throw new Error("the adapter must not be built");
+    };
     const app = createApp({
       ...testDeps(),
       config,
-      aiClientFactory: createAiClientFactory(config, () => {
-        throw new Error("the adapter must not be built");
-      }),
+      aiClientFactory: createAiClientFactory(config, { anthropic: notBuilt, groq: notBuilt }),
     });
 
     const res = await app.request("/api/health");
