@@ -5,7 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hangingResponse } from "../../../test/support/anthropic-sse";
 import { setUpGroqAdapter } from "../../../test/support/groq-adapter";
-import type { CapturedGroqRequest } from "../../../test/support/groq-sse";
+import {
+  completionBody,
+  groqErrorResponse,
+  jsonResponse,
+  type CapturedGroqRequest,
+} from "../../../test/support/groq-sse";
 import type { AiClientEvent, AiStream, ProposeRecipesInput } from "../ai-client";
 
 const ESTIMATED = "quecomemos.usage.estimated";
@@ -66,6 +71,67 @@ describe("the Groq usage estimate", () => {
       expect(attempt?.attributes[ESTIMATED]).toBe(true);
       expect(chat?.attributes[ESTIMATED]).toBe(true);
       expect(chat?.attributes["gen_ai.usage.input_tokens"]).toBe(inputTokens);
+    });
+
+    it("charges a call that timed out before the response its request's size", async () => {
+      const { client, requests } = setUpGroqAdapter([hangingResponse]);
+
+      const call = settle(
+        client.proposeRecipes(RECIPES_INPUT, { signal: new AbortController().signal }),
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { error } = await call;
+
+      expect(error).toMatchObject({
+        kind: "timeout",
+        usage: { inputTokens: Math.ceil(messageChars(requests[0]) / 4), outputTokens: 0 },
+      });
+    });
+
+    it("estimates a successful response that reports no usage, reasoning included", async () => {
+      // 16 characters of content and 8 of reasoning: 6 output tokens.
+      const body = completionBody({ content: '{"cards":[1234]}', reasoning: "abcdefgh" });
+      delete body.usage;
+      const { client, requests, spans } = setUpGroqAdapter([() => jsonResponse(body)]);
+
+      const { events } = await settle(
+        client.proposeRecipes(RECIPES_INPUT, { signal: new AbortController().signal }),
+      );
+
+      expect(events.at(-1)).toEqual({
+        type: "done",
+        stopReason: "end_turn",
+        usage: {
+          inputTokens: Math.ceil(messageChars(requests[0]) / 4),
+          outputTokens: 6,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      });
+      const finished = await spans();
+      expect(finished.find((span) => span.name === "groq.attempt")?.attributes[ESTIMATED]).toBe(
+        true,
+      );
+      expect(finished.find((span) => span.name.startsWith("chat "))?.attributes[ESTIMATED]).toBe(
+        true,
+      );
+    });
+
+    it("charges nothing for a request Groq answered with an error status", async () => {
+      // Groq doesn't charge requests that return an error code.
+      const { client, spans } = setUpGroqAdapter([
+        () => groqErrorResponse(400, { type: "invalid_request_error" }),
+      ]);
+
+      const { error } = await settle(
+        client.proposeRecipes(RECIPES_INPUT, { signal: new AbortController().signal }),
+      );
+
+      expect(error).toMatchObject({
+        kind: "rejected_request",
+        usage: { inputTokens: 0, outputTokens: 0 },
+      });
+      for (const span of await spans()) expect(span.attributes).not.toHaveProperty(ESTIMATED);
     });
   });
 });

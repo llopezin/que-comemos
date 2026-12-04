@@ -278,11 +278,17 @@ async function* completionAttempt(
   if (completion === undefined) {
     throw new AttemptFailure("stream_interrupted", { errorType: "malformed_response" });
   }
-  context.usage(completion.usage);
+  // A response with no usage is still charged, as an estimate.
+  const usage =
+    completion.usage ??
+    estimateUsage(messageChars(request), completion.content.length + completion.reasoningChars);
+  const usageEstimated = completion.usage === undefined;
+  context.usage(usage, { estimated: usageEstimated });
   return {
     output: completion.content,
     stopReason: completion.stopReason,
-    usage: completion.usage,
+    usage,
+    usageEstimated,
     responseId: completion.id,
     responseModel: completion.model,
   };
@@ -321,8 +327,11 @@ function errorName(error: unknown): string {
 /** What the adapter reads of a `chat.completion` body. */
 interface Completion {
   content: string;
+  /** Characters of `message.reasoning`, for the estimate. */
+  reasoningChars: number;
   stopReason: StopReason;
-  usage: Usage;
+  /** `undefined` when the body reports none. */
+  usage: Usage | undefined;
   id: string | undefined;
   model: string | undefined;
 }
@@ -333,7 +342,7 @@ const STOP_REASONS: Readonly<Record<string, StopReason>> = {
   tool_calls: "tool_use",
 };
 
-/** The completion, or `undefined` when the body isn't one. Reasoning is ignored. */
+/** The completion, or `undefined` when the body isn't one. Reasoning is only counted. */
 function readCompletion(text: string): Completion | undefined {
   const body = parseObject(text);
   const choices = body?.choices;
@@ -346,6 +355,7 @@ function readCompletion(text: string): Completion | undefined {
   if (content !== null && content !== undefined && typeof content !== "string") return undefined;
   return {
     content: content ?? "",
+    reasoningChars: typeof message.reasoning === "string" ? message.reasoning.length : 0,
     stopReason,
     usage: readUsage(body.usage ?? asObject(body.x_groq)?.usage),
     id: typeof body.id === "string" ? body.id : undefined,
@@ -357,11 +367,11 @@ function readCompletion(text: string): Completion | undefined {
  * Groq's `CompletionUsage` in the AI Client's terms. `prompt_tokens` includes
  * the cached tokens, so they are taken out of the input: otherwise the cost
  * and the GenAI input-token count would see them twice. Reasoning tokens are
- * output tokens. A body with no usage reports none.
+ * output tokens. `undefined` when there is no usage object.
  */
-function readUsage(value: unknown): Usage {
+function readUsage(value: unknown): Usage | undefined {
   const usage = asObject(value);
-  if (usage === undefined) return ZERO_USAGE;
+  if (usage === undefined) return undefined;
   const prompt = count(usage.prompt_tokens);
   const cached = Math.min(prompt, count(asObject(usage.prompt_tokens_details)?.cached_tokens));
   return {
@@ -511,7 +521,7 @@ async function* streamAttempt(
       // Usage arrives on the final chunk only; `usage: null` elsewhere changes nothing.
       const reported = asObject(groq?.usage) ?? asObject(body.usage);
       if (reported !== undefined) {
-        usage = readUsage(reported);
+        usage = readUsage(reported) ?? ZERO_USAGE;
         context.usage(usage);
       }
       // A usage-only chunk may carry no choices at all.
