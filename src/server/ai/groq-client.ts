@@ -15,7 +15,6 @@
 // stall timers.
 import type { Attributes, MeterProvider, TracerProvider } from "@opentelemetry/api";
 import {
-  ZERO_USAGE,
   type AdaptRecipeInput,
   type AiCallOptions,
   type AiClient,
@@ -263,6 +262,11 @@ async function* completionAttempt(
     // The body is read under the same signal, so the whole-response timer covers it.
     text = await response.text();
   } catch (error) {
+    // Aborted by the caller or the timer before the response: Groq may have
+    // worked on it all the same, and reports nothing.
+    if (context.signal.aborted) {
+      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
+    }
     // A connection error, or an abort: the loop tells the caller's abort and its timer apart.
     throw new AttemptFailure("stream_interrupted", { errorType: errorName(error) });
   }
@@ -273,14 +277,46 @@ async function* completionAttempt(
   if (completion === undefined) {
     throw new AttemptFailure("stream_interrupted", { errorType: "malformed_response" });
   }
-  context.usage(completion.usage);
+  // A response with no usage is still charged, as an estimate.
+  const usage =
+    completion.usage ??
+    estimateUsage(messageChars(request), completion.content.length + completion.reasoningChars);
+  const usageEstimated = completion.usage === undefined;
+  context.usage(usage, { estimated: usageEstimated });
   return {
     output: completion.content,
     stopReason: completion.stopReason,
-    usage: completion.usage,
+    usage,
+    usageEstimated,
     responseId: completion.id,
     responseModel: completion.model,
   };
+}
+
+/**
+ * A usage Groq didn't report, for an attempt that ended without it: input is
+ * the request's message characters ÷ 4, output the characters received
+ * (text, tool arguments and reasoning) ÷ 4, both rounded up. All input counts
+ * as uncached.
+ */
+function estimateUsage(inputChars: number, outputChars: number): Usage {
+  return {
+    inputTokens: Math.ceil(inputChars / 4),
+    outputTokens: Math.ceil(outputChars / 4),
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+  };
+}
+
+/** Characters of a request's message contents. */
+function messageChars(request: Record<string, unknown>): number {
+  const messages = Array.isArray(request.messages) ? request.messages : [];
+  let chars = 0;
+  for (const message of messages) {
+    const content = asObject(message)?.content;
+    if (typeof content === "string") chars += content.length;
+  }
+  return chars;
 }
 
 function errorName(error: unknown): string {
@@ -290,8 +326,11 @@ function errorName(error: unknown): string {
 /** What the adapter reads of a `chat.completion` body. */
 interface Completion {
   content: string;
+  /** Characters of `message.reasoning`, for the estimate. */
+  reasoningChars: number;
   stopReason: StopReason;
-  usage: Usage;
+  /** `undefined` when the body reports none. */
+  usage: Usage | undefined;
   id: string | undefined;
   model: string | undefined;
 }
@@ -302,7 +341,7 @@ const STOP_REASONS: Readonly<Record<string, StopReason>> = {
   tool_calls: "tool_use",
 };
 
-/** The completion, or `undefined` when the body isn't one. Reasoning is ignored. */
+/** The completion, or `undefined` when the body isn't one. Reasoning is only counted. */
 function readCompletion(text: string): Completion | undefined {
   const body = parseObject(text);
   const choices = body?.choices;
@@ -315,6 +354,7 @@ function readCompletion(text: string): Completion | undefined {
   if (content !== null && content !== undefined && typeof content !== "string") return undefined;
   return {
     content: content ?? "",
+    reasoningChars: typeof message.reasoning === "string" ? message.reasoning.length : 0,
     stopReason,
     usage: readUsage(body.usage ?? asObject(body.x_groq)?.usage),
     id: typeof body.id === "string" ? body.id : undefined,
@@ -326,11 +366,11 @@ function readCompletion(text: string): Completion | undefined {
  * Groq's `CompletionUsage` in the AI Client's terms. `prompt_tokens` includes
  * the cached tokens, so they are taken out of the input: otherwise the cost
  * and the GenAI input-token count would see them twice. Reasoning tokens are
- * output tokens. A body with no usage reports none.
+ * output tokens. `undefined` when there is no usage object.
  */
-export function readUsage(value: unknown): Usage {
+export function readUsage(value: unknown): Usage | undefined {
   const usage = asObject(value);
-  if (usage === undefined) return ZERO_USAGE;
+  if (usage === undefined) return undefined;
   const prompt = count(usage.prompt_tokens);
   const cached = Math.min(prompt, count(asObject(usage.prompt_tokens_details)?.cached_tokens));
   return {
@@ -442,6 +482,11 @@ async function* streamAttempt(
     });
     context.responded(response.status);
   } catch (error) {
+    // Aborted by the caller or the first-byte timer before the headers: Groq
+    // may have worked on it all the same, and reports nothing.
+    if (context.signal.aborted) {
+      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
+    }
     // A connection error, or an abort: the loop tells the caller's abort and its timers apart.
     throw streamFailure(errorName(error));
   }
@@ -457,7 +502,17 @@ async function* streamAttempt(
   }
   if (response.body === null) throw streamFailure("malformed_response");
 
-  let usage: Usage = ZERO_USAGE;
+  // Until the final chunk reports usage, the attempt's usage is an estimate
+  // from what was sent and received, so a stream that ends early is charged.
+  const inputChars = messageChars(request);
+  let reported: Usage | undefined;
+  let receivedChars = 0;
+  const usage = (): Usage => reported ?? estimateUsage(inputChars, receivedChars);
+  const report = () => {
+    context.usage(usage(), { estimated: reported === undefined });
+  };
+  report();
+
   let text = "";
   let toolIndex: number | undefined;
   let toolArguments: string | undefined;
@@ -478,18 +533,16 @@ async function* streamAttempt(
       if (typeof body.id === "string") responseId ??= body.id;
       if (typeof body.model === "string") responseModel ??= body.model;
       // Usage arrives on the final chunk only; `usage: null` elsewhere changes nothing.
-      const reported = asObject(groq?.usage) ?? asObject(body.usage);
-      if (reported !== undefined) {
-        usage = readUsage(reported);
-        context.usage(usage);
-      }
+      reported = readUsage(groq?.usage ?? body.usage) ?? reported;
       // A usage-only chunk may carry no choices at all.
       const choices = Array.isArray(body.choices) ? body.choices : [];
       const choice = asObject(choices[0]);
       const delta = asObject(choice?.delta);
-      // `delta.reasoning` is never read: the Person never sees it.
+      // `delta.reasoning` is only counted: the Person never sees it.
+      if (typeof delta?.reasoning === "string") receivedChars += delta.reasoning.length;
       const content = delta?.content;
       if (typeof content === "string" && content !== "") {
+        receivedChars += content.length;
         text += content;
         // Text after the tool call would break the event order, so it is not streamed.
         if (toolIndex === undefined) {
@@ -501,6 +554,7 @@ async function* streamAttempt(
       for (const entry of toolCalls) {
         const call = asObject(entry);
         const fn = asObject(call?.function);
+        if (typeof fn?.arguments === "string") receivedChars += fn.arguments.length;
         if (call === undefined || typeof call.index !== "number") continue;
         if (toolIndex === undefined && fn?.name === adaptation.UPDATE_RECIPE_TOOL_NAME) {
           toolIndex = call.index;
@@ -514,6 +568,7 @@ async function* streamAttempt(
       }
       const finishReason = choice?.finish_reason;
       if (typeof finishReason === "string") stopReason = STOP_REASONS[finishReason] ?? stopReason;
+      report();
       context.eventHandled();
     }
   } catch (error) {
@@ -525,7 +580,14 @@ async function* streamAttempt(
   }
   // A stream that ended with no finish reason was cut, whatever its end looked like.
   if (stopReason === undefined) throw streamFailure("stream_interrupted");
-  return { output: { text, toolArguments }, stopReason, usage, responseId, responseModel };
+  return {
+    output: { text, toolArguments },
+    stopReason,
+    usage: usage(),
+    usageEstimated: reported === undefined,
+    responseId,
+    responseModel,
+  };
 }
 
 /**

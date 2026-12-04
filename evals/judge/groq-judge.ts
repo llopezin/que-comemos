@@ -2,7 +2,7 @@
 // A small fetch-based, non-streamed call of its own, outside the app's AI
 // Client, with the Opus judge's output budget, timeout and retries.
 import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
-import type { Usage } from "../../src/server/ai-client";
+import { ZERO_USAGE, type Usage } from "../../src/server/ai-client";
 import { GROQ_CHAT_COMPLETIONS_URL, readUsage } from "../../src/server/ai/groq-client";
 import { EVALS_SCOPE } from "../common";
 import {
@@ -165,7 +165,8 @@ function readAnswer(text: string, input: JudgeInput): JudgeResult {
     throw new JudgeError("max_tokens", "The judge's reply was cut at max_completion_tokens.");
   }
   const content = typeof message.content === "string" ? message.content : "";
-  const usage: Usage = readUsage(body.usage ?? asObject(body.x_groq)?.usage);
+  // The judge reports what Groq reported; it never estimates.
+  const usage: Usage = readUsage(body.usage ?? asObject(body.x_groq)?.usage) ?? ZERO_USAGE;
   return { scores: parseScores(content, input.criteria), usage };
 }
 
