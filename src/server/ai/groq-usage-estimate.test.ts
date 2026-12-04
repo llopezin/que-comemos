@@ -3,15 +3,19 @@
 // characters ÷ 4 (rounded up), and the estimate is marked on its spans.
 // Expected token counts come from what the fake fetch captured.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hangingResponse } from "../../../test/support/anthropic-sse";
+import { hangingResponse, stallingResponse } from "../../../test/support/anthropic-sse";
 import { setUpGroqAdapter } from "../../../test/support/groq-adapter";
 import {
+  chunk,
   completionBody,
+  finalChunk,
+  groqSseResponse,
+  streamBody,
   groqErrorResponse,
   jsonResponse,
   type CapturedGroqRequest,
 } from "../../../test/support/groq-sse";
-import type { AiClientEvent, AiStream, ProposeRecipesInput } from "../ai-client";
+import type { AdaptRecipeInput, AiClientEvent, AiStream, ProposeRecipesInput } from "../ai-client";
 
 const ESTIMATED = "quecomemos.usage.estimated";
 
@@ -19,6 +23,31 @@ const RECIPES_INPUT: ProposeRecipesInput = {
   ingredientList: "patatas, huevos",
   allergyProfile: ["gluten"],
 };
+
+const CHAT_INPUT: AdaptRecipeInput = {
+  card: {
+    name: "Tortilla de patatas",
+    minutes: 40,
+    servings: 4,
+    ingredients: [{ name: "Huevos", quantity: "6 unidades", allergens: ["eggs"], have: true }],
+    steps: ["Cuaja la tortilla."],
+    allergens: ["eggs"],
+  },
+  allergyProfile: [],
+  window: [],
+  request: "Para 6 personas",
+};
+
+/**
+ * 8 characters of reasoning, 12 of text, then a tool call whose arguments
+ * arrive as 4 + 4: 28 characters received, 7 output tokens.
+ */
+const RECEIVED_CHUNKS = [
+  chunk({ reasoning: "Quiere 6" }),
+  chunk({ content: "La ajusto ya" }),
+  chunk({ toolCalls: [{ index: 0, id: "call_1", name: "update_recipe", arguments: '{"na' }] }),
+  chunk({ toolCalls: [{ index: 0, arguments: 'me":' }] }),
+];
 
 /** Characters of a captured request's messages. */
 function messageChars(request: CapturedGroqRequest | undefined): number {
@@ -132,6 +161,37 @@ describe("the Groq usage estimate", () => {
         usage: { inputTokens: 0, outputTokens: 0 },
       });
       for (const span of await spans()) expect(span.attributes).not.toHaveProperty(ESTIMATED);
+    });
+  });
+
+  describe("on a chat call", () => {
+    it("charges a call aborted mid-stream what it received, reasoning included", async () => {
+      const { client, requests, spans } = setUpGroqAdapter([
+        stallingResponse(streamBody(RECEIVED_CHUNKS, { done: false })),
+      ]);
+      const controller = new AbortController();
+
+      const call = settle(client.adaptRecipe(CHAT_INPUT, { signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      const { events, error } = await call;
+
+      expect(events.map((event) => event.type)).toEqual(["text", "output_started"]);
+      expect(error).toMatchObject({
+        kind: "aborted",
+        usage: {
+          inputTokens: Math.ceil(messageChars(requests[0]) / 4),
+          outputTokens: 7,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      });
+      const finished = await spans();
+      const attempt = finished.find((span) => span.name === "groq.attempt");
+      const chat = finished.find((span) => span.name.startsWith("chat "));
+      expect(attempt?.attributes[ESTIMATED]).toBe(true);
+      expect(chat?.attributes[ESTIMATED]).toBe(true);
+      expect(chat?.attributes["gen_ai.usage.output_tokens"]).toBe(7);
     });
   });
 });

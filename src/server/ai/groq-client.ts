@@ -498,7 +498,17 @@ async function* streamAttempt(
   }
   if (response.body === null) throw streamFailure("malformed_response");
 
-  let usage: Usage = ZERO_USAGE;
+  // Until the final chunk reports usage, the attempt's usage is an estimate
+  // from what was sent and received, so a stream that ends early is charged.
+  const inputChars = messageChars(request);
+  let reported: Usage | undefined;
+  let receivedChars = 0;
+  const usage = (): Usage => reported ?? estimateUsage(inputChars, receivedChars);
+  const report = () => {
+    context.usage(usage(), { estimated: reported === undefined });
+  };
+  report();
+
   let text = "";
   let toolIndex: number | undefined;
   let toolArguments: string | undefined;
@@ -519,18 +529,16 @@ async function* streamAttempt(
       if (typeof body.id === "string") responseId ??= body.id;
       if (typeof body.model === "string") responseModel ??= body.model;
       // Usage arrives on the final chunk only; `usage: null` elsewhere changes nothing.
-      const reported = asObject(groq?.usage) ?? asObject(body.usage);
-      if (reported !== undefined) {
-        usage = readUsage(reported) ?? ZERO_USAGE;
-        context.usage(usage);
-      }
+      reported = readUsage(groq?.usage ?? body.usage) ?? reported;
       // A usage-only chunk may carry no choices at all.
       const choices = Array.isArray(body.choices) ? body.choices : [];
       const choice = asObject(choices[0]);
       const delta = asObject(choice?.delta);
-      // `delta.reasoning` is never read: the Person never sees it.
+      // `delta.reasoning` is only counted: the Person never sees it.
+      if (typeof delta?.reasoning === "string") receivedChars += delta.reasoning.length;
       const content = delta?.content;
       if (typeof content === "string" && content !== "") {
+        receivedChars += content.length;
         text += content;
         // Text after the tool call would break the event order, so it is not streamed.
         if (toolIndex === undefined) {
@@ -542,6 +550,7 @@ async function* streamAttempt(
       for (const entry of toolCalls) {
         const call = asObject(entry);
         const fn = asObject(call?.function);
+        if (typeof fn?.arguments === "string") receivedChars += fn.arguments.length;
         if (call === undefined || typeof call.index !== "number") continue;
         if (toolIndex === undefined && fn?.name === adaptation.UPDATE_RECIPE_TOOL_NAME) {
           toolIndex = call.index;
@@ -555,6 +564,7 @@ async function* streamAttempt(
       }
       const finishReason = choice?.finish_reason;
       if (typeof finishReason === "string") stopReason = STOP_REASONS[finishReason] ?? stopReason;
+      report();
       context.eventHandled();
     }
   } catch (error) {
@@ -566,7 +576,14 @@ async function* streamAttempt(
   }
   // A stream that ended with no finish reason was cut, whatever its end looked like.
   if (stopReason === undefined) throw streamFailure("stream_interrupted");
-  return { output: { text, toolArguments }, stopReason, usage, responseId, responseModel };
+  return {
+    output: { text, toolArguments },
+    stopReason,
+    usage: usage(),
+    usageEstimated: reported === undefined,
+    responseId,
+    responseModel,
+  };
 }
 
 /**
