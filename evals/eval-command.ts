@@ -318,7 +318,8 @@ async function runCase(
     discarded,
     cardsShown,
     usage,
-    costUsd: estimateCost(models[input.route], usage) ?? null,
+    // The command refused an uncatalogued model, so the price is always there.
+    costUsd: estimateCost(models[input.route], usage) ?? 0,
     ttftMs: timed.calls[0]?.ttftMs ?? null,
     latencyMs,
     calls: [...timed.calls],
