@@ -369,7 +369,7 @@ function readCompletion(text: string): Completion | undefined {
  * and the GenAI input-token count would see them twice. Reasoning tokens are
  * output tokens. `undefined` when there is no usage object.
  */
-function readUsage(value: unknown): Usage | undefined {
+export function readUsage(value: unknown): Usage | undefined {
   const usage = asObject(value);
   if (usage === undefined) return undefined;
   const prompt = count(usage.prompt_tokens);

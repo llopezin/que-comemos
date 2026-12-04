@@ -86,9 +86,9 @@ const safeScript = (ms = 1000): Script => [
 const failScript = (): Script => [delay(1000), fail("rate_limited", { attempts: 3 })];
 
 /** A fake judge giving every criterion `score`. */
-function fakeJudge(score: number): Judge {
+function fakeJudge(score: number, model = "claude-opus-5-5"): Judge {
   return {
-    model: "claude-opus-5-5",
+    model,
     judge(input): Promise<JudgeResult> {
       return Promise.resolve({
         scores: input.criteria.map((criterion) => ({
@@ -143,7 +143,7 @@ async function harness(
     aiClientFor(): AiClient {
       return createFakeAiClient(runs[made++] ?? []);
     },
-    judge: fakeJudge(options.judgeScore ?? 5),
+    judgeFor: (model) => fakeJudge(options.judgeScore ?? 5, model),
     rootDir,
     clock: { now: () => new Date() },
     gitSha: options.gitSha ?? "abc1234",
@@ -153,7 +153,7 @@ async function harness(
         out += text;
       },
     },
-    env: { ANTHROPIC_API_KEY: "sk-test" },
+    env: { ANTHROPIC_API_KEY: "sk-test", GROQ_API_KEY: "gsk-test" },
   };
   return { deps, stdout: () => out };
 }
@@ -299,6 +299,8 @@ async function writeBaselineFile(
     caseId?: string;
     /** The review file's text; `undefined` writes none. */
     review?: string;
+    /** The judge model in the Baseline's tags; Opus by default. */
+    judgeModel?: string;
   } = {},
 ): Promise<void> {
   const summary = structuredClone(defaultSummary);
@@ -314,7 +316,7 @@ async function writeBaselineFile(
         recipes: { promptVersion: "recipes@1", model: "claude-sonnet-5-5" },
         chat: { promptVersion: "adaptation@1", model: "claude-haiku-5-5" },
       },
-      judge: { model: "claude-opus-5-5", rubricVersion: "rubric@1" },
+      judge: { model: options.judgeModel ?? "claude-opus-5-5", rubricVersion: "rubric@1" },
     },
     reviewFile,
     cases: [
@@ -441,6 +443,42 @@ describe("pnpm eval against the Baseline", () => {
         "  - ⚠ Pasos coherentes: media 4.50 → 4.00",
         "  - ⚠ Cantidades realistas: media 4.50 → 4.00",
       ]);
+    });
+
+    it("is compared when the Baseline's judge model is the run's, on Groq too", async () => {
+      await writeBaselineFile({
+        judgeModel: "openai/gpt-oss-120b",
+        change: (s) => {
+          s.judge.criteria.coherent_steps.mean = 4.5;
+          s.judge.criteria.realistic_quantities.mean = 4;
+        },
+      });
+      const h = await harness({ judgeScore: 4 });
+
+      await settle(["--judge", "openai/gpt-oss-120b"], h.deps);
+
+      expect(warnings(h.stdout())).toEqual(["  - ⚠ Pasos coherentes: media 4.50 → 4.00"]);
+      expect(h.stdout()).not.toContain("otro juez");
+    });
+
+    it("is skipped, with a note, when another judge model scored the Baseline", async () => {
+      await writeBaselineFile({ judgeModel: "openai/gpt-oss-120b" });
+      // Every score drops to 1 and one run fails the gate: only the gate and check flags show.
+      const h = await harness({
+        judgeScore: 1,
+        runs: [[safeScript()], [failScript()], [safeScript()]],
+      });
+
+      await settle([], h.deps);
+
+      expect(warnings(h.stdout())).toEqual([
+        "  - ⚠ Puerta de alérgenos: 3/3 → 2/3",
+        "  - ⚠ Esquema válido: 3/3 → 2/3",
+        "  - ⚠ Entre 2 y 4 fichas: 3/3 → 2/3",
+      ]);
+      expect(h.stdout()).toContain(
+        "La Baseline se puntuó con otro juez (`openai/gpt-oss-120b`; esta ejecución, `claude-opus-5-5`): se omiten los avisos del juez.",
+      );
     });
 
     it("raises none on a drop just under 0.5", async () => {
@@ -736,7 +774,7 @@ describe("the human-review sample", () => {
 
     let out = "";
     const calibrateDeps = {
-      judge: fakeJudge(4),
+      judgeFor: (model: string) => fakeJudge(4, model),
       rootDir,
       stdout: {
         write: (text: string) => {
