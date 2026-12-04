@@ -1,19 +1,26 @@
 // The adapter seam for the Adaptation Chat on Groq (ADR 0006): the real Groq
 // adapter's adaptRecipe, fed canned chat-completion chunks through its
 // `fetch` option. Nothing here reaches the network.
-import { SpanKind } from "@opentelemetry/api";
-import { describe, expect, it } from "vitest";
-import { stallingResponse } from "../../../test/support/anthropic-sse";
+import { SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  hangingResponse,
+  pacedResponse,
+  stallingResponse,
+} from "../../../test/support/anthropic-sse";
 import { collect, points, setUpGroqAdapter, signal } from "../../../test/support/groq-adapter";
 import {
   chunk,
+  errorChunk,
   finalChunk,
+  groqErrorResponse,
   groqSseResponse,
   streamBody,
   usageBody,
   type CannedResponse,
 } from "../../../test/support/groq-sse";
 import {
+  AiClientError,
   type AdaptRecipeInput,
   type AiClientEvent,
   type AiStream,
@@ -369,6 +376,289 @@ describe("the Groq AI Client: adaptRecipe", () => {
       for (const secret of ["Para 6 personas", "Tortilla", "milk", "Cuánto"]) {
         expect(recorded).not.toContain(secret);
       }
+    });
+  });
+
+  describe("the retry boundary", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      [503, "service_unavailable"],
+      [498, "capacity_exceeded"],
+      [500, "internal_server_error"],
+    ])("retries a %i before the first event, invisibly to the caller", async (status, type) => {
+      const { client, requests } = setUpGroqAdapter([
+        () => groqErrorResponse(status, { type }),
+        adapted,
+      ]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events, error } = await call;
+
+      expect(error).toBeUndefined();
+      expect(requests).toHaveLength(2);
+      expect(events.map((event) => event.type)).toEqual([
+        "text",
+        "text",
+        "output_started",
+        "output",
+        "done",
+      ]);
+    });
+
+    it("honours a 429's retry-after in seconds", async () => {
+      const limited = () =>
+        groqErrorResponse(429, { type: "rate_limit_exceeded", headers: { "retry-after": "5" } });
+      const { client, requests } = setUpGroqAdapter([limited, adapted]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const { error } = await call;
+
+      expect(error).toBeUndefined();
+      expect(requests).toHaveLength(2);
+    });
+
+    it("ends a 400 as rejected_request, not retried, logging only id, type and code", async () => {
+      const rejected = () =>
+        groqErrorResponse(400, {
+          type: "invalid_request_error",
+          code: "tool_use_failed",
+          message: "Failed to call a function: Para 6 personas",
+          failedGeneration: "Tortilla de patatas para 6",
+        });
+      const { client, requests, logLines } = setUpGroqAdapter([rejected, adapted]);
+
+      const { error } = await settle(client.adaptRecipe(INPUT, { signal: signal() }));
+
+      expect(error).toMatchObject({ kind: "rejected_request", attempts: 1 });
+      expect(requests).toHaveLength(1);
+      const logged = JSON.stringify(logLines);
+      expect(logged).toContain("tool_use_failed");
+      expect(logged).not.toContain("Para 6 personas");
+      expect(logged).not.toContain("Tortilla");
+    });
+
+    it("retries a stream cut before any event reached the caller, reasoning included", async () => {
+      const reasoningOnly = stream([chunk({ reasoning: "The person wants 6 servings." })], {
+        done: false,
+      });
+      const { client, requests } = setUpGroqAdapter([reasoningOnly, adapted]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(750);
+      const { events, error } = await call;
+
+      expect(error).toBeUndefined();
+      expect(requests).toHaveLength(2);
+      expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "tool_use" });
+    });
+  });
+
+  describe("a failure after the first event", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const firstText = chunk({ content: "La he ajustado " });
+
+    it.each([
+      ["x_groq.error", streamBody([firstText, errorChunk("Para 6 personas: over capacity")])],
+      ["a malformed chunk", streamBody([firstText]).replace("data: [DONE]", "data: {not json")],
+      ["a cut", streamBody([firstText], { done: false })],
+      ["[DONE] with no finish_reason", streamBody([firstText, ...ADAPTED_CHUNKS.slice(2)])],
+    ])("ends %s as stream_interrupted after the text it streamed, not retried", async (_, body) => {
+      const { client, requests, spans } = setUpGroqAdapter([() => groqSseResponse(body), adapted]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { events, error } = await call;
+
+      expect(events[0]).toEqual({ type: "text", delta: "La he ajustado " });
+      expect(error).toBeInstanceOf(AiClientError);
+      expect(error).toMatchObject({ kind: "stream_interrupted", attempts: 1 });
+      expect(requests).toHaveLength(1);
+      const finished = await spans();
+      const chat = finished.find((span) => span.name.startsWith("chat "));
+      expect(chat?.status.code).toBe(SpanStatusCode.ERROR);
+      expect(chat?.attributes["error.type"]).toBe("stream_interrupted");
+      // Groq's error text may echo the prompt: it never reaches a span.
+      expect(JSON.stringify(finished.map((span) => span.attributes))).not.toContain("Para 6");
+    });
+
+    it("marks x_groq.error on the attempt span with a fixed error type", async () => {
+      const body = streamBody([firstText, errorChunk("over capacity")]);
+      const { client, spans } = setUpGroqAdapter([() => groqSseResponse(body)]);
+
+      await settle(client.adaptRecipe(INPUT, { signal: signal() }));
+
+      const attempt = (await spans()).find((span) => span.name === "groq.attempt");
+      expect(attempt?.attributes).toMatchObject({
+        "error.type": "groq_stream_error",
+        "quecomemos.stream.phase": "streaming",
+      });
+    });
+  });
+
+  describe("the timers", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("ends as timeout when no byte arrives within the first-byte timeout, not retried", async () => {
+      const { client, requests, spans } = setUpGroqAdapter([hangingResponse, hangingResponse]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { error } = await call;
+
+      expect(error).toMatchObject({ kind: "timeout", attempts: 1 });
+      expect(requests).toHaveLength(1);
+      const attempt = (await spans()).find((span) => span.name === "groq.attempt");
+      expect(attempt?.attributes).toMatchObject({
+        "error.type": "timeout",
+        "quecomemos.stream.phase": "request",
+      });
+    });
+
+    it("ends as stalled when upstream goes silent mid tool call, not retried", async () => {
+      const started = streamBody(ADAPTED_CHUNKS.slice(0, 4), { done: false });
+      const { client, requests, spans } = setUpGroqAdapter([
+        stallingResponse(started),
+        stallingResponse(started),
+      ]);
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: signal() }));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(requests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      const { events, error } = await call;
+
+      expect(events.map((event) => event.type)).toEqual(["text", "text", "output_started"]);
+      expect(error).toMatchObject({ kind: "stalled", attempts: 1 });
+      expect(requests).toHaveLength(1);
+      const attempt = (await spans()).find((span) => span.name === "groq.attempt");
+      expect(attempt?.attributes).toMatchObject({
+        "error.type": "stalled",
+        "quecomemos.stream.phase": "streaming",
+      });
+    });
+
+    it("does not count the time the caller holds an event against the stall timer", async () => {
+      const { client } = setUpGroqAdapter([
+        pacedResponse(streamBody([...ADAPTED_CHUNKS, finalChunk("tool_calls", USAGE)])),
+      ]);
+      const events = client.adaptRecipe(INPUT, { signal: signal() })[Symbol.asyncIterator]();
+
+      await events.next();
+      await vi.advanceTimersByTimeAsync(45_000);
+      const rest: AiClientEvent[] = [];
+      for (let step = await events.next(); step.done !== true; step = await events.next()) {
+        rest.push(step.value);
+      }
+
+      expect(rest.map((event) => event.type)).toEqual(["text", "output_started", "output", "done"]);
+    });
+  });
+
+  describe("a caller abort", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("before the call sends no request", async () => {
+      const { client, requests } = setUpGroqAdapter([adapted]);
+      const controller = new AbortController();
+      controller.abort();
+
+      const { error } = await settle(client.adaptRecipe(INPUT, { signal: controller.signal }));
+
+      expect(error).toMatchObject({ kind: "aborted", attempts: 1 });
+      expect(requests).toHaveLength(0);
+    });
+
+    it("mid-request ends as aborted, before any timer", async () => {
+      const { client, requests } = setUpGroqAdapter([hangingResponse, adapted]);
+      const controller = new AbortController();
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      const { error } = await call;
+
+      expect(error).toMatchObject({ kind: "aborted", attempts: 1 });
+      expect(requests).toHaveLength(1);
+    });
+
+    it("mid-stream after text ends as aborted, marked and counted as a cancellation", async () => {
+      const started = streamBody([chunk({ content: "La he ajustado " })], { done: false });
+      const { client, requests, spans, collectMetrics } = setUpGroqAdapter([
+        stallingResponse(started),
+        stallingResponse(started),
+      ]);
+      const controller = new AbortController();
+
+      const call = settle(client.adaptRecipe(INPUT, { signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      const { events, error } = await call;
+
+      expect(events).toEqual([{ type: "text", delta: "La he ajustado " }]);
+      expect(error).toMatchObject({ kind: "aborted", attempts: 1 });
+      expect(requests).toHaveLength(1);
+      const finished = await spans();
+      for (const span of finished) {
+        expect(span.status.code).toBe(SpanStatusCode.UNSET);
+        expect(span.attributes["quecomemos.cancel.reason"]).toBe("client_disconnect");
+      }
+      const metrics = await collectMetrics();
+      expect(points(metrics, "quecomemos.gen_ai.attempt.errors")).toEqual([]);
+      expect(points(metrics, "quecomemos.gen_ai.cancellations")[0]?.attributes).toEqual({
+        ...SHARED_ATTRIBUTES,
+        "quecomemos.cancel.reason": "client_disconnect",
+      });
+    });
+
+    it("cancels the upstream body when the caller stops reading mid-stream", async () => {
+      let cancelled = false;
+      const open = (): Response =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(streamBody([chunk({ content: "Hola" })], { done: false })),
+              );
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      const { client } = setUpGroqAdapter([open]);
+      const events = client.adaptRecipe(INPUT, { signal: signal() })[Symbol.asyncIterator]();
+
+      await events.next();
+      await events.return?.(undefined);
+
+      expect(cancelled).toBe(true);
     });
   });
 });
