@@ -1,7 +1,8 @@
 // The AI Client contract (ADR 0006): the one part of the app that talks to
-// Claude. Use cases and the routes depend on this interface; the Anthropic
-// adapter (Build spec: Recipe proposals) and the scripted fake in
-// test/support implement it.
+// the model provider (Claude or Groq). Use cases and the routes depend on
+// this interface; the Anthropic and Groq adapters (ADR 0007), behind the
+// router in ai-client-factory, and the scripted fake in test/support
+// implement it.
 
 import type { AllergyProfile, ProfileEntryId } from "../shared/allergens";
 import type { ChatWindow } from "../shared/chat-window";
