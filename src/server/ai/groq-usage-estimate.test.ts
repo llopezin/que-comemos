@@ -193,5 +193,67 @@ describe("the Groq usage estimate", () => {
       expect(chat?.attributes[ESTIMATED]).toBe(true);
       expect(chat?.attributes["gen_ai.usage.output_tokens"]).toBe(7);
     });
+
+    it.each([
+      ["stalled", stallingResponse(streamBody(RECEIVED_CHUNKS, { done: false }))],
+      ["stream_interrupted", () => groqSseResponse(streamBody(RECEIVED_CHUNKS, { done: false }))],
+    ])("charges a call that ends %s before usage arrives", async (kind, response) => {
+      const { client, requests } = setUpGroqAdapter([response]);
+
+      const call = settle(client.adaptRecipe(CHAT_INPUT, { signal: new AbortController().signal }));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const { error } = await call;
+
+      expect(error).toMatchObject({
+        kind,
+        usage: { inputTokens: Math.ceil(messageChars(requests[0]) / 4), outputTokens: 7 },
+      });
+    });
+
+    it("estimates a stream that finishes without reporting usage", async () => {
+      const ended = chunk({}, { finishReason: "tool_calls" });
+      const { client, requests, spans } = setUpGroqAdapter([
+        () => groqSseResponse(streamBody([...RECEIVED_CHUNKS, ended])),
+      ]);
+
+      const { events } = await settle(
+        client.adaptRecipe(CHAT_INPUT, { signal: new AbortController().signal }),
+      );
+
+      expect(events.at(-1)).toMatchObject({
+        type: "done",
+        usage: { inputTokens: Math.ceil(messageChars(requests[0]) / 4), outputTokens: 7 },
+      });
+      const chat = (await spans()).find((span) => span.name.startsWith("chat "));
+      expect(chat?.attributes[ESTIMATED]).toBe(true);
+    });
+
+    it("uses the usage the final chunk reports, unmarked", async () => {
+      const { client, spans } = setUpGroqAdapter([
+        () =>
+          groqSseResponse(
+            streamBody([
+              ...RECEIVED_CHUNKS,
+              finalChunk("tool_calls", { prompt: 1400, cached: 1200, completion: 300 }),
+            ]),
+          ),
+      ]);
+
+      const { events } = await settle(
+        client.adaptRecipe(CHAT_INPUT, { signal: new AbortController().signal }),
+      );
+
+      expect(events.at(-1)).toEqual({
+        type: "done",
+        stopReason: "tool_use",
+        usage: {
+          inputTokens: 200,
+          outputTokens: 300,
+          cacheReadInputTokens: 1200,
+          cacheCreationInputTokens: 0,
+        },
+      });
+      for (const span of await spans()) expect(span.attributes).not.toHaveProperty(ESTIMATED);
+    });
   });
 });
