@@ -1,5 +1,6 @@
 // `pnpm eval`: wires the real deps into the eval command. Runs with tsx,
-// outside Vitest. Calls the real Claude API: it costs money and never runs in CI.
+// outside Vitest. Calls the real Claude or Groq API: it costs money and never
+// runs in CI.
 import { execFileSync } from "node:child_process";
 import { context, metrics, trace, type TracerProvider } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
@@ -8,12 +9,13 @@ import { resourceFromAttributes } from "@opentelemetry/resources";
 import { BatchSpanProcessor, TracerProvider as SdkTracerProvider } from "@opentelemetry/sdk-trace";
 import { pino } from "pino";
 import { createAnthropicAiClient } from "../src/server/ai/anthropic-client";
+import { createGroqAiClient } from "../src/server/ai/groq-client";
 import { loadConfig } from "../src/server/config";
 import { loadDotEnv } from "../src/server/env";
 import { createLogger } from "../src/server/logger";
-import { EVALS_SCOPE, evalAiClientConfig } from "./common";
+import { createEvalAiClientFor, EVALS_SCOPE } from "./common";
 import { run } from "./eval-command";
-import { createAnthropicJudge } from "./judge/judge";
+import { createJudgeFor } from "./judge/judges";
 
 loadDotEnv();
 const env = { ...process.env };
@@ -22,24 +24,28 @@ const telemetry = startTraces(config.otlpEndpoint);
 const clock = { now: () => new Date() };
 // The adapter's log lines go to stderr: stdout is the Markdown summary.
 const logger = createLogger({ destination: pino.destination({ dest: 2, sync: true }) });
+// What both real AI Client adapters are built with, beside the Eval Run's config.
+const adapterDeps = {
+  clock,
+  random: Math.random,
+  tracerProvider: telemetry.tracerProvider,
+  // A no-op: the evals don't export the app's metrics.
+  meterProvider: metrics.getMeterProvider(),
+  logger,
+};
 
 try {
   process.exitCode = await run(process.argv.slice(2), {
-    aiClientFor: (models) =>
-      createAnthropicAiClient(config.anthropicApiKey ?? "", {
-        // Content capture is off whatever `.env` says: eval spans carry ids only.
-        config: evalAiClientConfig(config, models),
-        clock,
-        random: Math.random,
-        tracerProvider: telemetry.tracerProvider,
-        // A no-op: the evals don't export the app's metrics.
-        meterProvider: metrics.getMeterProvider(),
-        logger,
-      }),
-    // Builds its SDK client on the first call, after the command has checked the key.
-    judge: createAnthropicJudge(config.anthropicApiKey ?? "", {
-      tracerProvider: telemetry.tracerProvider,
+    // The app's provider router: each route goes to its model's provider. Content
+    // capture is off whatever `.env` says: eval spans carry ids only.
+    aiClientFor: createEvalAiClientFor(config, {
+      anthropic: (apiKey, evalConfig) =>
+        createAnthropicAiClient(apiKey, { ...adapterDeps, config: evalConfig }),
+      groq: (apiKey, evalConfig) =>
+        createGroqAiClient(apiKey, { ...adapterDeps, config: evalConfig, fetch: globalThis.fetch }),
     }),
+    // Builds the judge's client on its first call, after the command has checked the key.
+    judgeFor: createJudgeFor(config, { tracerProvider: telemetry.tracerProvider }),
     rootDir: process.cwd(),
     clock,
     gitSha: execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(),

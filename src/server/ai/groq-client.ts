@@ -328,7 +328,7 @@ function readCompletion(text: string): Completion | undefined {
  * and the GenAI input-token count would see them twice. Reasoning tokens are
  * output tokens. A body with no usage reports none.
  */
-function readUsage(value: unknown): Usage {
+export function readUsage(value: unknown): Usage {
   const usage = asObject(value);
   if (usage === undefined) return ZERO_USAGE;
   const prompt = count(usage.prompt_tokens);
