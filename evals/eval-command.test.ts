@@ -432,6 +432,52 @@ describe("pnpm eval", () => {
     expect(h.stdout()).toContain("`recipes@1` con `claude-opus-5-5`");
   });
 
+  /** Wraps each run's AI Client so every call holds for 1 s, counting the calls in flight. */
+  function countInFlight(h: Harness): () => number {
+    let inFlight = 0;
+    let most = 0;
+    const real = h.deps.aiClientFor.bind(h.deps);
+    const hold = (stream: AsyncIterable<unknown>) =>
+      (async function* () {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        inFlight--;
+        yield* stream;
+      })();
+    h.deps.aiClientFor = (models) => {
+      const client = real(models);
+      return {
+        proposeRecipes: (input, options) =>
+          hold(client.proposeRecipes(input, options)) as ReturnType<AiClient["proposeRecipes"]>,
+        adaptRecipe: (input, options) =>
+          hold(client.adaptRecipe(input, options)) as ReturnType<AiClient["adaptRecipe"]>,
+      };
+    };
+    return () => most;
+  }
+
+  it("runs 3 case runs at a time by default, and --concurrency 1 one at a time", async () => {
+    const parallel = await harness({ runs: Array.from({ length: 4 }, () => [safeScript()]) });
+    const mostParallel = countInFlight(parallel);
+    expect(await settle(["--runs", "4"], parallel.deps)).toBe(0);
+    expect(mostParallel()).toBe(3);
+
+    const serial = await harness({ runs: Array.from({ length: 4 }, () => [safeScript()]) });
+    const mostSerial = countInFlight(serial);
+    expect(await settle(["--runs", "4", "--concurrency", "1"], serial.deps)).toBe(0);
+    expect(mostSerial()).toBe(1);
+  });
+
+  it.each(["0", "1.5", "dos"])("refuses --concurrency %s with a usage error", async (n) => {
+    const h = await harness();
+
+    expect(await settle(["--concurrency", n], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain(`--concurrency debe ser un entero positivo, no «${n}».`);
+    expect(h.factoryCalls).toEqual([]);
+  });
+
   it("tags the app's default models without flags", async () => {
     const h = await harness();
 

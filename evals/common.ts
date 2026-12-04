@@ -81,13 +81,27 @@ export function createEvalAiClientFor(
 }
 
 /**
- * The app's Config with the Eval Run's model per route, and content capture
- * off whatever the env says: eval spans carry ids only (ADR 0003).
+ * The longest `retry-after` an Eval Run waits out. The app gives up past its
+ * own cap because a Person is waiting; an Eval Run has no Person and would
+ * rather wait than record a rate limit as a failed run. Groq's free tier asks
+ * for ~25 s once its per-minute token quota is spent.
+ */
+export const EVAL_RETRY_AFTER_CAP_MS = 120_000;
+
+/**
+ * The app's Config with the Eval Run's model per route, content capture off
+ * whatever the env says (eval spans carry ids only, ADR 0003), and a longer
+ * `retry-after` cap. Everything else in the retry policy stays the app's.
  */
 export function evalAiClientConfig(config: Config, models: RouteModels): Config {
   return {
     ...config,
     captureContent: false,
-    ai: { ...config.ai, recipesModel: models.recipes, adaptationModel: models.chat },
+    ai: {
+      ...config.ai,
+      recipesModel: models.recipes,
+      adaptationModel: models.chat,
+      retry: { ...config.ai.retry, retryAfterCapMs: EVAL_RETRY_AFTER_CAP_MS },
+    },
   };
 }

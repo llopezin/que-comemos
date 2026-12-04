@@ -179,6 +179,7 @@ pnpm eval -- --update-baseline              # si pasa, convierte esta ejecución
 ```
 
 - **`--runs <n>`:** ejecuciones por caso (por defecto, 3). Se ejecutan de 3 en 3.
+- **`--concurrency <n>`:** cuántas ejecuciones van a la vez (por defecto, 3). Con una cuota baja de tokens por minuto, como la del plan gratuito de Groq, usa `--concurrency 1`. Las evaluaciones esperan un `retry-after` de hasta 2 minutos, donde la app se rinde a partir de 10 s, así que una ejecución limitada espera en vez de contar como fallo.
 - **`--case <id>`:** solo ese caso (el `id` del YAML, p. ej. `01-lista-normal`).
 - **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo que no está en el catálogo de modelos para el comando con un error de uso, antes de ninguna llamada.
 - **`--judge <id>`:** el modelo del juez (por defecto, `claude-opus-5-5`). También vale un modelo de Groq del catálogo, p. ej. `openai/gpt-oss-120b`. Solo se pide la clave de los proveedores que usan los modelos de la ejecución y el juez.
