@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hangingResponse, stallingResponse } from "../../../test/support/anthropic-sse";
 import { setUpGroqAdapter } from "../../../test/support/groq-adapter";
 import {
+  cannedCompletion,
   chunk,
   completionBody,
   finalChunk,
@@ -146,6 +147,22 @@ describe("the Groq usage estimate", () => {
       );
     });
 
+    it("uses the usage a response reports, unmarked", async () => {
+      const { client, spans } = setUpGroqAdapter([
+        cannedCompletion({ content: "{}", usage: { prompt: 1000, completion: 500 } }),
+      ]);
+
+      const { events } = await settle(
+        client.proposeRecipes(RECIPES_INPUT, { signal: new AbortController().signal }),
+      );
+
+      expect(events.at(-1)).toMatchObject({
+        type: "done",
+        usage: { inputTokens: 1000, outputTokens: 500 },
+      });
+      for (const span of await spans()) expect(span.attributes).not.toHaveProperty(ESTIMATED);
+    });
+
     it("charges nothing for a request Groq answered with an error status", async () => {
       // Groq doesn't charge requests that return an error code.
       const { client, spans } = setUpGroqAdapter([
@@ -192,6 +209,23 @@ describe("the Groq usage estimate", () => {
       expect(attempt?.attributes[ESTIMATED]).toBe(true);
       expect(chat?.attributes[ESTIMATED]).toBe(true);
       expect(chat?.attributes["gen_ai.usage.output_tokens"]).toBe(7);
+    });
+
+    it("charges a call aborted before the response headers its request's size", async () => {
+      const { client, requests, spans } = setUpGroqAdapter([hangingResponse]);
+      const controller = new AbortController();
+
+      const call = settle(client.adaptRecipe(CHAT_INPUT, { signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(1000);
+      controller.abort();
+      const { error } = await call;
+
+      expect(error).toMatchObject({
+        kind: "aborted",
+        usage: { inputTokens: Math.ceil(messageChars(requests[0]) / 4), outputTokens: 0 },
+      });
+      const chat = (await spans()).find((span) => span.name.startsWith("chat "));
+      expect(chat?.attributes[ESTIMATED]).toBe(true);
     });
 
     it.each([

@@ -482,6 +482,11 @@ async function* streamAttempt(
     });
     context.responded(response.status);
   } catch (error) {
+    // Aborted by the caller or the first-byte timer before the headers: Groq
+    // may have worked on it all the same, and reports nothing.
+    if (context.signal.aborted) {
+      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
+    }
     // A connection error, or an abort: the loop tells the caller's abort and its timers apart.
     throw streamFailure(errorName(error));
   }
