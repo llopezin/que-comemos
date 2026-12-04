@@ -3,7 +3,7 @@
 // app's AI Client, which stays the app's only Claude path. The Groq one is in
 // `groq-judge.ts`.
 import Anthropic from "@anthropic-ai/sdk";
-import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
+import { SpanStatusCode, type Tracer, type TracerProvider } from "@opentelemetry/api";
 import type { Usage } from "../../src/server/ai-client";
 import type { ModelRecipeCard } from "../../src/shared/recipes";
 import { EVALS_SCOPE } from "../common";
@@ -71,11 +71,11 @@ export interface AnthropicJudgeDeps {
   fetch?: typeof globalThis.fetch;
 }
 
-/** `model` defaults to the calibrated Opus judge, the only Claude model `--judge` accepts. */
+/** A judge on a Claude model. `--judge` accepts only the calibrated Opus judge, `JUDGE_MODEL`. */
 export function createAnthropicJudge(
   apiKey: string,
+  model: string,
   deps: AnthropicJudgeDeps,
-  model: string = JUDGE_MODEL,
 ): Judge {
   // Built on the first call, so a missing key is reported by the command, not the SDK.
   let anthropic: Anthropic | undefined;
@@ -93,38 +93,57 @@ export function createAnthropicJudge(
         ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
       });
       const client = anthropic;
-      return tracer.startActiveSpan(
-        "eval.judge",
-        {
-          attributes: {
-            "gen_ai.operation.name": "chat",
-            "gen_ai.provider.name": "anthropic",
-            "gen_ai.request.model": model,
-            "gen_ai.request.max_tokens": JUDGE_MAX_TOKENS,
-            "quecomemos.eval.rubric_version": RUBRIC_VERSION,
-            "quecomemos.eval.judge.criteria": [...input.criteria],
-          },
-        },
-        async (span) => {
-          try {
-            const result = await callJudge(client, model, input, signal);
-            span.setAttributes({
-              "gen_ai.usage.input_tokens": result.usage.inputTokens,
-              "gen_ai.usage.output_tokens": result.usage.outputTokens,
-            });
-            return result;
-          } catch (error) {
-            const judgeError = toJudgeError(error);
-            span.setAttribute("error.type", judgeError.kind);
-            span.setStatus({ code: SpanStatusCode.ERROR, message: judgeError.kind });
-            throw judgeError;
-          } finally {
-            span.end();
-          }
-        },
+      return inJudgeSpan(
+        tracer,
+        { provider: "anthropic", model, criteria: input.criteria },
+        () => callJudge(client, model, input, signal),
+        toJudgeError,
       );
     },
   };
+}
+
+/**
+ * Runs one judge call inside its `eval.judge` span, the same on every judge:
+ * the request's ids and the reply's token counts, never content (ADR 0003).
+ * Any failure leaves as a `JudgeError`, through the judge's own `toJudgeError`.
+ */
+export function inJudgeSpan(
+  tracer: Tracer,
+  call: { provider: string; model: string; criteria: readonly JudgeCriterion[] },
+  judge: () => Promise<JudgeResult>,
+  toJudgeError: (error: unknown) => JudgeError,
+): Promise<JudgeResult> {
+  return tracer.startActiveSpan(
+    "eval.judge",
+    {
+      attributes: {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": call.provider,
+        "gen_ai.request.model": call.model,
+        "gen_ai.request.max_tokens": JUDGE_MAX_TOKENS,
+        "quecomemos.eval.rubric_version": RUBRIC_VERSION,
+        "quecomemos.eval.judge.criteria": [...call.criteria],
+      },
+    },
+    async (span) => {
+      try {
+        const result = await judge();
+        span.setAttributes({
+          "gen_ai.usage.input_tokens": result.usage.inputTokens,
+          "gen_ai.usage.output_tokens": result.usage.outputTokens,
+        });
+        return result;
+      } catch (error) {
+        const judgeError = toJudgeError(error);
+        span.setAttribute("error.type", judgeError.kind);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: judgeError.kind });
+        throw judgeError;
+      } finally {
+        span.end();
+      }
+    },
+  );
 }
 
 async function callJudge(

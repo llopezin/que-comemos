@@ -1,14 +1,13 @@
 // Picks the judge for a judge model: the model's catalog provider decides
 // which implementation scores. Opus and the Groq models can judge.
 import type { TracerProvider } from "@opentelemetry/api";
-import { MODEL_CATALOG, modelEntry } from "../../src/server/ai/config";
+import { apiKeyOf, type ApiKeys } from "../../src/server/ai-client-factory";
+import { MODEL_CATALOG, modelEntry, type ModelProvider } from "../../src/server/ai/config";
 import { createGroqJudge } from "./groq-judge";
 import { createAnthropicJudge, JUDGE_MODEL, type Judge } from "./judge";
 
-export interface JudgeKeys {
-  anthropicApiKey?: string | undefined;
-  groqApiKey?: string | undefined;
-}
+/** The providers' keys; a missing one is checked by the commands first. */
+export type JudgeKeys = Partial<ApiKeys>;
 
 export interface JudgesDeps {
   tracerProvider: TracerProvider;
@@ -18,12 +17,39 @@ export interface JudgesDeps {
   groqFetch?: typeof globalThis.fetch;
 }
 
-/**
- * Whether `model` may judge: the calibrated Opus judge, or any Groq model in
- * the catalog. Other Claude models have no judge (the spec's choice).
- */
+/** Each provider's judge: which of its models may judge, and how one is built. */
+const JUDGES: Readonly<
+  Record<
+    ModelProvider,
+    {
+      canJudge(model: string): boolean;
+      create(apiKey: string, model: string, deps: JudgesDeps): Judge;
+    }
+  >
+> = {
+  anthropic: {
+    // Only the calibrated Opus judge: other Claude models have no judge (the spec's choice).
+    canJudge: (model) => model === JUDGE_MODEL,
+    create: (apiKey, model, deps) =>
+      createAnthropicJudge(apiKey, model, {
+        tracerProvider: deps.tracerProvider,
+        ...(deps.anthropicFetch === undefined ? {} : { fetch: deps.anthropicFetch }),
+      }),
+  },
+  groq: {
+    canJudge: () => true,
+    create: (apiKey, model, deps) =>
+      createGroqJudge(apiKey, model, {
+        tracerProvider: deps.tracerProvider,
+        fetch: deps.groqFetch ?? globalThis.fetch,
+      }),
+  },
+};
+
+/** Whether `model` may judge: a catalogued model its provider's judge accepts. */
 export function hasJudge(model: string): boolean {
-  return model === JUDGE_MODEL || modelEntry(model)?.provider === "groq";
+  const provider = modelEntry(model)?.provider;
+  return provider !== undefined && JUDGES[provider].canJudge(model);
 }
 
 /** A Spanish usage error when `model` can't judge; `undefined` when it can. */
@@ -40,23 +66,7 @@ export function noJudge(model: string): string | undefined {
 export function createJudgeFor(keys: JudgeKeys, deps: JudgesDeps): (model: string) => Judge {
   return (model) => {
     const provider = modelEntry(model)?.provider;
-    switch (provider) {
-      case "anthropic":
-        return createAnthropicJudge(
-          keys.anthropicApiKey ?? "",
-          {
-            tracerProvider: deps.tracerProvider,
-            ...(deps.anthropicFetch === undefined ? {} : { fetch: deps.anthropicFetch }),
-          },
-          model,
-        );
-      case "groq":
-        return createGroqJudge(keys.groqApiKey ?? "", model, {
-          tracerProvider: deps.tracerProvider,
-          fetch: deps.groqFetch ?? globalThis.fetch,
-        });
-      case undefined:
-        throw new Error(`"${model}" is not in MODEL_CATALOG`);
-    }
+    if (provider === undefined) throw new Error(`"${model}" is not in MODEL_CATALOG`);
+    return JUDGES[provider].create(apiKeyOf(keys, provider) ?? "", model, deps);
   };
 }

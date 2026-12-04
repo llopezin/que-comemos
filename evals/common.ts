@@ -2,10 +2,11 @@
 // catalog checks, and the AI Client an Eval Run uses.
 import type { AiClient } from "../src/server/ai-client";
 import {
-  API_KEY_VARIABLES,
   createAiClientFactory,
+  MODEL_PROVIDERS,
+  perProvider,
+  PROVIDERS,
   type ApiKeyVariable,
-  type ProviderClientBuilders,
 } from "../src/server/ai-client-factory";
 import { MODEL_CATALOG, modelEntry, type ModelProvider } from "../src/server/ai/config";
 import type { Config, Env } from "../src/server/config";
@@ -30,9 +31,8 @@ export const EVALS_SCOPE = "quecomemos-evals";
  */
 export function missingApiKeys(env: Env, models: readonly string[]): ApiKeyVariable[] {
   const providers = new Set(models.map((model) => modelEntry(model)?.provider));
-  return (Object.keys(API_KEY_VARIABLES) as ModelProvider[])
-    .filter((provider) => providers.has(provider))
-    .map((provider) => API_KEY_VARIABLES[provider])
+  return MODEL_PROVIDERS.filter((provider) => providers.has(provider))
+    .map((provider) => PROVIDERS[provider].keyVariable)
     .filter((variable) => (env[variable] ?? "").trim() === "");
 }
 
@@ -73,11 +73,10 @@ export function createEvalAiClientFor(
 ): (models: RouteModels) => AiClient {
   return (models) => {
     const evalConfig = evalAiClientConfig(config, models);
-    const perProvider: ProviderClientBuilders = {
-      anthropic: (apiKey) => builders.anthropic(apiKey, evalConfig),
-      groq: (apiKey) => builders.groq(apiKey, evalConfig),
-    };
-    return createAiClientFactory(evalConfig, perProvider)(models.recipes);
+    const withEvalConfig = perProvider(
+      (provider) => (apiKey: string) => builders[provider](apiKey, evalConfig),
+    );
+    return createAiClientFactory(evalConfig, withEvalConfig)(models.recipes);
   };
 }
 

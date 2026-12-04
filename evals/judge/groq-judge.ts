@@ -1,11 +1,27 @@
 // The Groq judge: the same rubric as the Anthropic judge, on a Groq model.
 // A small fetch-based, non-streamed call of its own, outside the app's AI
 // Client, with the Opus judge's output budget, timeout and retries.
-import { SpanStatusCode, type TracerProvider } from "@opentelemetry/api";
+//
+// Its retry policy imitates the Anthropic SDK's, which the Opus judge uses,
+// not the AI Client's (ADR 0006): it retries the same statuses, backs off
+// from 500 ms, and clamps a `retry-after` above 60 s to 60 s and waits.
+// The AI Client gives up on an over-cap `retry-after` instead, because a
+// Person is waiting. The judge sits outside the AI Client, and an Eval Run
+// would rather wait than lose a score.
+import type { TracerProvider } from "@opentelemetry/api";
 import { ZERO_USAGE, type Usage } from "../../src/server/ai-client";
-import { GROQ_CHAT_COMPLETIONS_URL, readUsage } from "../../src/server/ai/groq-client";
+import {
+  asObject,
+  errorOf,
+  isRetryableStatus,
+  parseObject,
+  postChatCompletion,
+  readUsage,
+  retryAfterMs,
+} from "../../src/server/ai/groq-http";
 import { EVALS_SCOPE } from "../common";
 import {
+  inJudgeSpan,
   JUDGE_MAX_RETRIES,
   JUDGE_MAX_TOKENS,
   JUDGE_TIMEOUT_MS,
@@ -15,7 +31,7 @@ import {
   type JudgeInput,
   type JudgeResult,
 } from "./judge";
-import { JUDGE_OUTPUT_SCHEMA, render, RUBRIC_VERSION, system } from "./rubric";
+import { JUDGE_OUTPUT_SCHEMA, render, system } from "./rubric";
 
 export interface GroqJudgeDeps {
   tracerProvider: TracerProvider;
@@ -27,9 +43,16 @@ export interface GroqJudgeDeps {
   timeoutMs?: number;
 }
 
-/** Backoff before the first retry when Groq sends no `retry-after`; it doubles per retry. */
+/**
+ * The wait before the first retry when Groq sends no `retry-after`, as in the
+ * Anthropic SDK. It doubles per retry: 500 ms, then 1 s. No jitter: an Eval
+ * Run makes its calls one at a time.
+ */
 const BACKOFF_BASE_MS = 500;
-/** A longer `retry-after` is waited only this long. */
+/**
+ * The longest wait for a `retry-after`, as in the Anthropic SDK. A longer one
+ * is clamped to this and waited, never given up on: see the header.
+ */
 const RETRY_AFTER_CAP_MS = 60_000;
 
 /**
@@ -53,35 +76,11 @@ export function createGroqJudge(apiKey: string, model: string, deps: GroqJudgeDe
   return {
     model,
     judge(input, signal) {
-      return tracer.startActiveSpan(
-        "eval.judge",
-        {
-          attributes: {
-            "gen_ai.operation.name": "chat",
-            "gen_ai.provider.name": "groq",
-            "gen_ai.request.model": model,
-            "gen_ai.request.max_tokens": JUDGE_MAX_TOKENS,
-            "quecomemos.eval.rubric_version": RUBRIC_VERSION,
-            "quecomemos.eval.judge.criteria": [...input.criteria],
-          },
-        },
-        async (span) => {
-          try {
-            const result = await callJudge(input, signal);
-            span.setAttributes({
-              "gen_ai.usage.input_tokens": result.usage.inputTokens,
-              "gen_ai.usage.output_tokens": result.usage.outputTokens,
-            });
-            return result;
-          } catch (error) {
-            const judgeError = toJudgeError(error);
-            span.setAttribute("error.type", judgeError.kind);
-            span.setStatus({ code: SpanStatusCode.ERROR, message: judgeError.kind });
-            throw judgeError;
-          } finally {
-            span.end();
-          }
-        },
+      return inJudgeSpan(
+        tracer,
+        { provider: "groq", model, criteria: input.criteria },
+        () => callJudge(input, signal),
+        toJudgeError,
       );
     },
   };
@@ -118,18 +117,21 @@ export function createGroqJudge(apiKey: string, model: string, deps: GroqJudgeDe
       timeout.abort();
     }, timeoutMs);
     try {
-      const response = await deps.fetch(GROQ_CHAT_COMPLETIONS_URL, {
-        method: "POST",
-        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      const response = await postChatCompletion(
+        deps.fetch,
+        apiKey,
         body,
-        signal: AbortSignal.any([signal, timeout.signal]),
-      });
+        AbortSignal.any([signal, timeout.signal]),
+      );
       const text = await response.text();
       if (response.ok) return { type: "answer", text };
+      const retryAfter = retryAfterMs(response.headers);
       return {
         type: "failure",
-        retryable: retryable(response.status),
-        retryAfterMs: retryAfterMs(response.headers),
+        retryable: isRetryableStatus(response.status),
+        // Clamped and waited, unlike the AI Client: see the header.
+        retryAfterMs:
+          retryAfter === undefined ? undefined : Math.min(retryAfter, RETRY_AFTER_CAP_MS),
         error: new JudgeError("api_error", httpMessage(response.status, text)),
       };
     } catch (error) {
@@ -155,7 +157,7 @@ type SendOutcome =
 
 /** The scores and usage of a 200 `chat.completion`. Reasoning is ignored. */
 function readAnswer(text: string, input: JudgeInput): JudgeResult {
-  const body = asObject(parseJson(text));
+  const body = parseObject(text);
   const choice = asObject(Array.isArray(body?.choices) ? body.choices[0] : undefined);
   const message = asObject(choice?.message);
   if (body === undefined || message === undefined) {
@@ -170,46 +172,14 @@ function readAnswer(text: string, input: JudgeInput): JudgeResult {
   return { scores: parseScores(content, input.criteria), usage };
 }
 
-/** Retried like the Anthropic SDK retries: timeouts, conflicts, rate limits and 5xx. 498 is Groq's capacity. */
-function retryable(status: number): boolean {
-  return status === 408 || status === 409 || status === 429 || status === 498 || status >= 500;
-}
-
 /** The status and Groq's error type and code. Never its message, which may echo the prompt (ADR 0003). */
 function httpMessage(status: number, text: string): string {
-  const error = asObject(asObject(parseJson(text))?.error);
-  const parts = [
-    typeof error?.type === "string" ? error.type : undefined,
-    typeof error?.code === "string" ? error.code : undefined,
-  ].filter((part) => part !== undefined);
+  const error = errorOf(text);
+  const parts = [error.type, error.code].filter((part) => part !== undefined);
   return `Groq answered ${String(status)}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}.`;
-}
-
-/** Groq's `retry-after` is in seconds. */
-function retryAfterMs(headers: Headers): number | undefined {
-  const value = headers.get("retry-after");
-  if (value === null || value.trim() === "") return undefined;
-  const seconds = Number(value);
-  return Number.isFinite(seconds) && seconds >= 0
-    ? Math.min(seconds * 1000, RETRY_AFTER_CAP_MS)
-    : undefined;
 }
 
 function toJudgeError(error: unknown): JudgeError {
   if (error instanceof JudgeError) return error;
   return new JudgeError("unknown", error instanceof Error ? error.message : String(error));
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
