@@ -2,12 +2,13 @@
 // A small fetch-based, non-streamed call of its own, outside the app's AI
 // Client, with the Opus judge's output budget, timeout and retries.
 //
-// Its retry policy imitates the Anthropic SDK's, which the Opus judge uses,
-// not the AI Client's (ADR 0006): it retries the same statuses, backs off
-// from 500 ms, and clamps a `retry-after` above 60 s to 60 s and waits.
-// The AI Client gives up on an over-cap `retry-after` instead, because a
-// Person is waiting. The judge sits outside the AI Client, and an Eval Run
-// would rather wait than lose a score.
+// Its retry policy follows the Anthropic SDK's, which the Opus judge uses,
+// not the AI Client's (ADR 0006): it retries the statuses the SDK retries,
+// plus Groq's 498, and backs off from 500 ms. Like the SDK, it waits out a `retry-after` rather than give
+// up, but it clamps one above 60 s to 60 s, which is its own choice. The AI
+// Client gives up on an over-cap `retry-after` instead, because a Person is
+// waiting. The judge sits outside the AI Client, and an Eval Run would rather
+// wait than lose a score.
 import type { TracerProvider } from "@opentelemetry/api";
 import { ZERO_USAGE, type Usage } from "../../src/server/ai-client";
 import {
@@ -45,13 +46,13 @@ export interface GroqJudgeDeps {
 
 /**
  * The wait before the first retry when Groq sends no `retry-after`, as in the
- * Anthropic SDK. It doubles per retry: 500 ms, then 1 s. No jitter: an Eval
- * Run makes its calls one at a time.
+ * Anthropic SDK. It doubles per retry: 500 ms, then 1 s. Unlike the SDK's, it
+ * has no jitter.
  */
 const BACKOFF_BASE_MS = 500;
 /**
- * The longest wait for a `retry-after`, as in the Anthropic SDK. A longer one
- * is clamped to this and waited, never given up on: see the header.
+ * The longest wait for a `retry-after`, the judge's own cap: the SDK has none.
+ * A longer one is clamped to this and waited, never given up on (see the header).
  */
 const RETRY_AFTER_CAP_MS = 60_000;
 
