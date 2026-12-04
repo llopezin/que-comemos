@@ -507,6 +507,16 @@ describe("pnpm eval", () => {
     expect(h.stdout()).toContain(`\`rubric@1\` con \`${groq}\``);
   });
 
+  it("refuses a catalogued model with no judge as --judge, before any call", async () => {
+    const h = await harness();
+
+    expect(await settle(["--judge", "claude-haiku-5-5"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--judge «claude-haiku-5-5» no tiene juez");
+    expect(h.factoryCalls).toEqual([]);
+    expect(h.judgeModels).toEqual([]);
+  });
+
   it("judges with Opus by default", async () => {
     const h = await harness({ runs: [[safeScript()]] });
 

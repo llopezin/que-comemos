@@ -256,6 +256,17 @@ describe("pnpm eval:calibrate", () => {
     expect(h.calls).toEqual([]);
   });
 
+  it("refuses a catalogued model with no judge as --judge, before any call", async () => {
+    await calibrationSet(1, 0);
+    const h = harness();
+
+    expect(await run(["--judge", "claude-sonnet-5-5"], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain("--judge «claude-sonnet-5-5» no tiene juez");
+    expect(h.judgeModels).toEqual([]);
+    expect(h.calls).toEqual([]);
+  });
+
   it("refuses an uncatalogued --judge with a usage error, before any call", async () => {
     await calibrationSet(1, 0);
     const h = harness();

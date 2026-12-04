@@ -1,9 +1,9 @@
 // Picks the judge for a judge model: the model's catalog provider decides
-// which implementation scores. Every provider in the catalog has a judge.
+// which implementation scores. Opus and the Groq models can judge.
 import type { TracerProvider } from "@opentelemetry/api";
-import { modelEntry, type ModelProvider } from "../../src/server/ai/config";
+import { MODEL_CATALOG, modelEntry } from "../../src/server/ai/config";
 import { createGroqJudge } from "./groq-judge";
-import { createAnthropicJudge, type Judge } from "./judge";
+import { createAnthropicJudge, JUDGE_MODEL, type Judge } from "./judge";
 
 export interface JudgeKeys {
   anthropicApiKey?: string | undefined;
@@ -18,8 +18,20 @@ export interface JudgesDeps {
   groqFetch?: typeof globalThis.fetch;
 }
 
-/** The providers with a judge implementation. A judge model must be one of theirs. */
-export const JUDGE_PROVIDERS: readonly ModelProvider[] = ["anthropic", "groq"];
+/**
+ * Whether `model` may judge: the calibrated Opus judge, or any Groq model in
+ * the catalog. Other Claude models have no judge (the spec's choice).
+ */
+export function hasJudge(model: string): boolean {
+  return model === JUDGE_MODEL || modelEntry(model)?.provider === "groq";
+}
+
+/** A Spanish usage error when `model` can't judge; `undefined` when it can. */
+export function noJudge(model: string): string | undefined {
+  if (hasJudge(model)) return undefined;
+  const judges = Object.keys(MODEL_CATALOG).filter(hasJudge);
+  return `--judge «${model}» no tiene juez. Modelos que pueden juzgar: ${judges.join(", ")}.`;
+}
 
 /**
  * The judge for a catalogued model. The commands check the catalog and the

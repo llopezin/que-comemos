@@ -14,6 +14,7 @@ import {
   uncataloguedModel,
 } from "./common";
 import { JUDGE_MODEL, JudgeError, type Judge } from "./judge/judge";
+import { noJudge } from "./judge/judges";
 import { JUDGE_CRITERIA, PASS_SCORE, RUBRIC_VERSION, type JudgeCriterion } from "./judge/rubric";
 import { CRITERION_LABELS } from "./report";
 import {
@@ -73,7 +74,7 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
   }
 
   const judgeModel = judge === undefined || judge.trim() === "" ? JUDGE_MODEL : judge.trim();
-  const uncatalogued = uncataloguedModel("--judge", judgeModel);
+  const uncatalogued = uncataloguedModel("--judge", judgeModel) ?? noJudge(judgeModel);
   if (uncatalogued !== undefined) {
     deps.stdout.write(`${uncatalogued}\n`);
     return EXIT_USAGE;

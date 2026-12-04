@@ -40,6 +40,7 @@ import {
 import { allergenGate, runChecks, shown, type RunResult } from "./checks";
 import { buildReport, renderSummary, type Report, type RunRecord, type Tags } from "./report";
 import { JUDGE_MODEL, type Judge } from "./judge/judge";
+import { noJudge } from "./judge/judges";
 import { RUBRIC_VERSION, type JudgeContext } from "./judge/rubric";
 import { judgeCards } from "./judging";
 import { renderReviewFile, REVIEWS_DIR, reviewSample } from "./review";
@@ -99,7 +100,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
   const uncatalogued = [
     uncataloguedModel("--model-recipes", models.recipes),
     uncataloguedModel("--model-chat", models.chat),
-    uncataloguedModel("--judge", judgeModel),
+    uncataloguedModel("--judge", judgeModel) ?? noJudge(judgeModel),
   ].find((error) => error !== undefined);
   if (uncatalogued !== undefined) {
     deps.stdout.write(`${uncatalogued}\n`);

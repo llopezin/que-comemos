@@ -71,7 +71,7 @@ export interface AnthropicJudgeDeps {
   fetch?: typeof globalThis.fetch;
 }
 
-/** `model` is any Anthropic model in the catalog; the default is the calibrated Opus judge. */
+/** `model` defaults to the calibrated Opus judge, the only Claude model `--judge` accepts. */
 export function createAnthropicJudge(
   apiKey: string,
   deps: AnthropicJudgeDeps,
