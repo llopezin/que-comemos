@@ -13,7 +13,7 @@
 // The Adaptation Chat is one live streamed call with the `update_recipe`
 // tool: text reaches the caller as it arrives, under the first-byte and
 // stall timers.
-import type { Attributes, MeterProvider, TracerProvider } from "@opentelemetry/api";
+import type { MeterProvider, TracerProvider } from "@opentelemetry/api";
 import {
   type AdaptRecipeInput,
   type AiCallOptions,
@@ -27,22 +27,30 @@ import {
 import type { Config } from "../config";
 import type { AppLogger, Clock, Random } from "../deps";
 import {
-  AttemptFailure,
+  AttemptError,
   callModel,
   type AttemptContext,
   type AttemptResult,
-  type CallLoop,
+  type CallLoopDeps,
   type LiveEvent,
   type Provider,
 } from "./call-loop";
 import type { Effort } from "./config";
 import { ATTR, createGenAiInstruments, TELEMETRY_SCOPE } from "./genai-telemetry";
+import {
+  asObject,
+  errorOf,
+  isRetryableStatus,
+  parseObject,
+  postChatCompletion,
+  readUsage,
+  retryAfterMs,
+} from "./groq-http";
+import { parseOrRaw } from "./model-output";
 import * as adaptation from "./prompts/adaptation";
 import * as recipes from "./prompts/recipes";
 import { repairOf } from "./repair";
 import { RECIPES_OUTPUT_SCHEMA } from "./wire-schema";
-
-export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 export interface GroqAiClientDeps {
   config: Config;
@@ -51,14 +59,14 @@ export interface GroqAiClientDeps {
   tracerProvider: TracerProvider;
   meterProvider: MeterProvider;
   logger: AppLogger;
-  /** Defaults to the global `fetch`. Tests always pass a fake. */
-  fetch?: typeof globalThis.fetch;
+  /** Required, so nothing builds it on the real network by accident: tests always pass a fake (ADR 0006). */
+  fetch: typeof globalThis.fetch;
 }
 
 export function createGroqAiClient(apiKey: string, deps: GroqAiClientDeps): AiClient {
   const adapter: Adapter = {
     apiKey,
-    fetch: deps.fetch ?? globalThis.fetch,
+    fetch: deps.fetch,
     clock: deps.clock,
     random: deps.random,
     logger: deps.logger,
@@ -74,7 +82,7 @@ export function createGroqAiClient(apiKey: string, deps: GroqAiClientDeps): AiCl
   };
 }
 
-interface Adapter extends CallLoop {
+interface Adapter extends CallLoopDeps {
   apiKey: string;
   fetch: typeof globalThis.fetch;
   config: Config;
@@ -94,7 +102,7 @@ async function* proposeRecipes(
   { signal }: AiCallOptions,
 ): AsyncGenerator<AiClientEvent> {
   const { ai } = adapter.config;
-  const request = {
+  const request: GroqRequest = {
     model: ai.recipesModel,
     stream: false,
     messages: [
@@ -109,18 +117,25 @@ async function* proposeRecipes(
     reasoning_effort: reasoningEffort(ai.recipesEffort),
   };
   // Not live: nothing reaches the caller before the whole response is read.
-  const { result, usage } = yield* callGroq(adapter, {
-    request,
-    signal,
-    outputType: "json",
+  const { result, usage } = yield* callModel(adapter, {
+    provider: GROQ,
+    model: request.model,
+    maxTokens: request.max_completion_tokens,
     reasoningLevel: ai.recipesEffort,
+    outputType: "json",
     prompt: {
       [ATTR.promptName]: recipes.PROMPT_NAME,
       [ATTR.promptVersion]: recipes.PROMPT_VERSION,
       [ATTR.repair]: repairOf(input),
     },
+    signal,
+    live: false,
+    timing: { streamed: false, responseTimeoutMs: adapter.retry.nonStreamTimeoutMs },
+    attempt: (context) => completionAttempt(adapter, request, context),
   });
-  yield { type: "output", value: toOutput(result.output) };
+  // Empty content is no output at all, as on Claude.
+  const content = result.output;
+  yield { type: "output", value: content.trim() === "" ? null : parseOrRaw(content) };
   yield { type: "done", stopReason: result.stopReason, usage };
 }
 
@@ -140,7 +155,7 @@ async function* adaptRecipe(
   { signal }: AiCallOptions,
 ): AsyncGenerator<AiClientEvent> {
   const { ai } = adapter.config;
-  const request = {
+  const request: GroqRequest = {
     model: ai.adaptationModel,
     stream: true,
     messages: [
@@ -197,97 +212,65 @@ const GROQ: Provider = {
   },
 };
 
-interface GroqRequest {
+/** A chat completions request body. */
+interface GroqRequest extends Record<string, unknown> {
   model: string;
+  messages: { role: string; content: string }[];
   max_completion_tokens: number;
 }
 
-interface GroqPlan {
-  request: GroqRequest & Record<string, unknown>;
-  signal: AbortSignal;
-  outputType: "json" | "text";
-  reasoningLevel: string;
-  prompt: Attributes;
-}
-
-/** One non-streamed Groq call on the shared loop. */
-function callGroq(adapter: Adapter, plan: GroqPlan) {
-  return callModel(adapter, {
-    provider: GROQ,
-    model: plan.request.model,
-    maxTokens: plan.request.max_completion_tokens,
-    reasoningLevel: plan.reasoningLevel,
-    outputType: plan.outputType,
-    prompt: plan.prompt,
-    signal: plan.signal,
-    live: false,
-    timing: { streamed: false, responseTimeoutMs: adapter.retry.nonStreamTimeoutMs },
-    attempt: (context) => completionAttempt(adapter, plan.request, context),
-  });
-}
-
-/** The parsed JSON if the content parses, otherwise the raw text; null when empty. */
-function toOutput(content: string): unknown {
-  if (content.trim() === "") return null;
+/**
+ * Sends one request, then reads what `read` asks of the response under the
+ * same signal, so the attempt's timers cover it. Throws an `AttemptError`
+ * when no response arrives: a connection error, or an abort, which the loop
+ * tells apart. An abort is charged the request's input as an estimate: Groq
+ * may have worked on it all the same, and reports nothing.
+ */
+async function exchange<Body>(
+  adapter: Adapter,
+  request: GroqRequest,
+  context: AttemptContext,
+  read: (response: Response) => Promise<Body>,
+): Promise<{ response: Response; body: Body }> {
   try {
-    return JSON.parse(content) as unknown;
-  } catch {
-    return content;
+    const body = JSON.stringify(request);
+    const response = await postChatCompletion(adapter.fetch, adapter.apiKey, body, context.signal);
+    context.responded(response.status);
+    return { response, body: await read(response) };
+  } catch (error) {
+    if (context.signal.aborted) {
+      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
+    }
+    throw streamFailure(errorName(error));
   }
 }
 
 /**
  * One non-streamed request, read to the end of its body. Yields nothing:
- * the response arrives whole. Throws an `AttemptFailure`.
+ * the response arrives whole. Throws an `AttemptError`.
  */
 // eslint-disable-next-line require-yield -- a non-streamed attempt has no live events
 async function* completionAttempt(
   adapter: Adapter,
-  request: Record<string, unknown>,
+  request: GroqRequest,
   context: AttemptContext,
 ): AsyncGenerator<LiveEvent, AttemptResult<string>> {
-  let response: Response;
-  let text: string;
-  try {
-    response = await adapter.fetch(GROQ_CHAT_COMPLETIONS_URL, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${adapter.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(request),
-      signal: context.signal,
-    });
-    context.responded(response.status);
-    // The body is read under the same signal, so the whole-response timer covers it.
-    text = await response.text();
-  } catch (error) {
-    // Aborted by the caller or the timer before the response: Groq may have
-    // worked on it all the same, and reports nothing.
-    if (context.signal.aborted) {
-      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
-    }
-    // A connection error, or an abort: the loop tells the caller's abort and its timer apart.
-    throw new AttemptFailure("stream_interrupted", { errorType: errorName(error) });
-  }
+  const { response, body: text } = await exchange(adapter, request, context, (r) => r.text());
   const requestId = response.headers.get("x-request-id") ?? undefined;
   if (!response.ok) throw httpFailure(response, text, requestId);
 
   const completion = readCompletion(text);
-  if (completion === undefined) {
-    throw new AttemptFailure("stream_interrupted", { errorType: "malformed_response" });
-  }
+  if (completion === undefined) throw streamFailure("malformed_response");
   // A response with no usage is still charged, as an estimate.
-  const usage =
-    completion.usage ??
-    estimateUsage(messageChars(request), completion.content.length + completion.reasoningChars);
-  const usageEstimated = completion.usage === undefined;
-  context.usage(usage, { estimated: usageEstimated });
+  if (completion.usage === undefined) {
+    const outputChars = completion.content.length + completion.reasoningChars;
+    context.usage(estimateUsage(messageChars(request), outputChars), { estimated: true });
+  } else {
+    context.usage(completion.usage);
+  }
   return {
     output: completion.content,
     stopReason: completion.stopReason,
-    usage,
-    usageEstimated,
     responseId: completion.id,
     responseModel: completion.model,
   };
@@ -309,14 +292,8 @@ function estimateUsage(inputChars: number, outputChars: number): Usage {
 }
 
 /** Characters of a request's message contents. */
-function messageChars(request: Record<string, unknown>): number {
-  const messages = Array.isArray(request.messages) ? request.messages : [];
-  let chars = 0;
-  for (const message of messages) {
-    const content = asObject(message)?.content;
-    if (typeof content === "string") chars += content.length;
-  }
-  return chars;
+function messageChars(request: GroqRequest): number {
+  return request.messages.reduce((chars, message) => chars + message.content.length, 0);
 }
 
 function errorName(error: unknown): string {
@@ -363,88 +340,32 @@ function readCompletion(text: string): Completion | undefined {
 }
 
 /**
- * Groq's `CompletionUsage` in the AI Client's terms. `prompt_tokens` includes
- * the cached tokens, so they are taken out of the input: otherwise the cost
- * and the GenAI input-token count would see them twice. Reasoning tokens are
- * output tokens. `undefined` when there is no usage object.
- */
-export function readUsage(value: unknown): Usage | undefined {
-  const usage = asObject(value);
-  if (usage === undefined) return undefined;
-  const prompt = count(usage.prompt_tokens);
-  const cached = Math.min(prompt, count(asObject(usage.prompt_tokens_details)?.cached_tokens));
-  return {
-    inputTokens: prompt - cached,
-    outputTokens: count(usage.completion_tokens),
-    cacheReadInputTokens: cached,
-    cacheCreationInputTokens: 0,
-  };
-}
-
-function count(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function parseObject(text: string): Record<string, unknown> | undefined {
-  try {
-    return asObject(JSON.parse(text));
-  } catch {
-    return undefined;
-  }
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-/**
- * A non-2xx response as an `AttemptFailure`. Keeps the error's type and
+ * A non-2xx response as an `AttemptError`. Keeps the error's type and
  * code, never its message or `failed_generation`.
  */
 function httpFailure(
   response: Response,
   text: string,
   requestId: string | undefined,
-): AttemptFailure {
+): AttemptError {
   const { status } = response;
-  const error = asObject(parseObject(text)?.error);
-  const errorType = typeof error?.type === "string" ? error.type : "http_error";
-  const errorCode = typeof error?.code === "string" ? error.code : undefined;
-  return new AttemptFailure(errorKind(status), {
-    errorType,
-    errorCode,
+  const error = errorOf(text);
+  return new AttemptError(errorKind(status), {
+    errorType: error.type ?? "http_error",
+    errorCode: error.code,
     status,
     retryAfterMs: retryAfterMs(response.headers),
     requestId,
   });
 }
 
+/** A retryable status by its cause; every other one is final. */
 function errorKind(status: number): AiClientErrorKind {
+  if (!isRetryableStatus(status)) return "rejected_request";
   if (status === 429) return "rate_limited";
   // 498: flex tier capacity exceeded, try later.
   if (status === 498 || status === 503) return "overloaded";
-  // 408 and 409 are transient: retried like a 5xx. Every other 4xx is final.
-  if (status === 408 || status === 409 || status >= 500) return "server_error";
-  return "rejected_request";
-}
-
-/** Groq's `retry-after` is in seconds; it sends no `retry-after-ms`. */
-function retryAfterMs(headers: Headers): number | undefined {
-  const value = headers.get("retry-after");
-  if (value === null || value.trim() === "") return undefined;
-  const seconds = Number(value);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
-}
-
-/** The parsed JSON, or the raw string when it doesn't parse. Never throws. */
-function parseOrRaw(json: string): unknown {
-  try {
-    return JSON.parse(json) as unknown;
-  } catch {
-    return json;
-  }
+  return "server_error";
 }
 
 /** What one streamed attempt read. */
@@ -454,42 +375,23 @@ interface StreamOutput {
   toolArguments: string | undefined;
 }
 
-/** A failure inside a 200 stream: a fixed type, never Groq's own text (ADR 0003). */
-function streamFailure(errorType: string): AttemptFailure {
-  return new AttemptFailure("stream_interrupted", { errorType });
+/** A cut or malformed response: a fixed type, never Groq's own text (ADR 0003). */
+function streamFailure(errorType: string): AttemptError {
+  return new AttemptError("stream_interrupted", { errorType });
 }
 
 /**
  * One streamed request, read to `[DONE]`. Yields text deltas and
  * `output_started` as they arrive, never reasoning, and returns what it
- * read. Throws an `AttemptFailure`.
+ * read. Throws an `AttemptError`.
  */
 async function* streamAttempt(
   adapter: Adapter,
-  request: Record<string, unknown>,
+  request: GroqRequest,
   context: AttemptContext,
 ): AsyncGenerator<LiveEvent, AttemptResult<StreamOutput>> {
-  let response: Response;
-  try {
-    response = await adapter.fetch(GROQ_CHAT_COMPLETIONS_URL, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${adapter.apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(request),
-      signal: context.signal,
-    });
-    context.responded(response.status);
-  } catch (error) {
-    // Aborted by the caller or the first-byte timer before the headers: Groq
-    // may have worked on it all the same, and reports nothing.
-    if (context.signal.aborted) {
-      context.usage(estimateUsage(messageChars(request), 0), { estimated: true });
-    }
-    // A connection error, or an abort: the loop tells the caller's abort and its timers apart.
-    throw streamFailure(errorName(error));
-  }
+  // Only the headers: the body is the stream below.
+  const { response } = await exchange(adapter, request, context, () => Promise.resolve());
   const requestId = response.headers.get("x-request-id") ?? undefined;
   if (!response.ok) {
     let text: string;
@@ -507,9 +409,12 @@ async function* streamAttempt(
   const inputChars = messageChars(request);
   let reported: Usage | undefined;
   let receivedChars = 0;
-  const usage = (): Usage => reported ?? estimateUsage(inputChars, receivedChars);
   const report = () => {
-    context.usage(usage(), { estimated: reported === undefined });
+    if (reported === undefined) {
+      context.usage(estimateUsage(inputChars, receivedChars), { estimated: true });
+    } else {
+      context.usage(reported);
+    }
   };
   report();
 
@@ -572,7 +477,7 @@ async function* streamAttempt(
       context.eventHandled();
     }
   } catch (error) {
-    if (error instanceof AttemptFailure) throw error;
+    if (error instanceof AttemptError) throw error;
     throw streamFailure(errorName(error));
   } finally {
     // Ends the connection when the caller stops reading mid-stream (Detener).
@@ -580,14 +485,7 @@ async function* streamAttempt(
   }
   // A stream that ended with no finish reason was cut, whatever its end looked like.
   if (stopReason === undefined) throw streamFailure("stream_interrupted");
-  return {
-    output: { text, toolArguments },
-    stopReason,
-    usage: usage(),
-    usageEstimated: reported === undefined,
-    responseId,
-    responseModel,
-  };
+  return { output: { text, toolArguments }, stopReason, responseId, responseModel };
 }
 
 /**

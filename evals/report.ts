@@ -38,8 +38,8 @@ export interface RunRecord {
   discarded: number | null;
   cardsShown: ShownRecipeCard[];
   usage: Usage;
-  /** From the route model's price; `null` when the model has no price ("sin precio"). */
-  costUsd: number | null;
+  /** From the route model's catalog price: every route model has one. */
+  costUsd: number;
   /** The first AI call's time to first event; `null` when no event arrived. */
   ttftMs: number | null;
   /** The case run's wall time. */
@@ -64,8 +64,7 @@ export interface CaseSummary {
   gatePassed: number;
   /** Per check, the runs that passed it. */
   checks: Partial<Record<CheckName, number>>;
-  /** Over the priced runs; `null` when none is priced. */
-  costUsd: Stat | null;
+  costUsd: Stat;
   latencyMs: Stat;
   ttftMs: Stat | null;
   /** `null` when the case is not judged. */
@@ -128,7 +127,7 @@ function summarise(
     runs: runs.length,
     gatePassed: runs.filter((r) => r.gate.passed).length,
     checks,
-    costUsd: stat(runs.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))),
+    costUsd: stat(runs.map((r) => r.costUsd)) ?? { mean: 0, p50: 0 },
     latencyMs: stat(runs.map((r) => r.latencyMs)) ?? { mean: 0, p50: 0 },
     ttftMs: stat(runs.flatMap((r) => (r.ttftMs === null ? [] : [r.ttftMs]))),
     judge: summariseJudge(judgeCriteria, runs),
@@ -213,7 +212,7 @@ function renderCase(c: CaseReport): string[] {
     }),
     "",
     ...renderJudge(summary.judge),
-    `- Coste por ejecución: ${summary.costUsd === null ? "sin precio" : `media ${usd(summary.costUsd.mean)}, p50 ${usd(summary.costUsd.p50)}`}`,
+    `- Coste por ejecución: media ${usd(summary.costUsd.mean)}, p50 ${usd(summary.costUsd.p50)}`,
     `- Latencia: media ${seconds(summary.latencyMs.mean)}, p50 ${seconds(summary.latencyMs.p50)}`,
     `- Primer evento: ${summary.ttftMs === null ? "sin datos" : `media ${seconds(summary.ttftMs.mean)}, p50 ${seconds(summary.ttftMs.p50)}`}`,
   ];

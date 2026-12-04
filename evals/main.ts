@@ -8,8 +8,8 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { BatchSpanProcessor, TracerProvider as SdkTracerProvider } from "@opentelemetry/sdk-trace";
 import { pino } from "pino";
-import { createAnthropicAiClient } from "../src/server/ai/anthropic-client";
-import { createGroqAiClient } from "../src/server/ai/groq-client";
+import { perProvider } from "../src/server/ai-client-factory";
+import { ADAPTERS } from "../src/server/ai/adapters";
 import { loadConfig } from "../src/server/config";
 import { loadDotEnv } from "../src/server/env";
 import { createLogger } from "../src/server/logger";
@@ -24,7 +24,7 @@ const telemetry = startTraces(config.otlpEndpoint);
 const clock = { now: () => new Date() };
 // The adapter's log lines go to stderr: stdout is the Markdown summary.
 const logger = createLogger({ destination: pino.destination({ dest: 2, sync: true }) });
-// What both real AI Client adapters are built with, beside the Eval Run's config.
+// What every real AI Client adapter is built with, beside the Eval Run's config.
 const adapterDeps = {
   clock,
   random: Math.random,
@@ -32,18 +32,20 @@ const adapterDeps = {
   // A no-op: the evals don't export the app's metrics.
   meterProvider: metrics.getMeterProvider(),
   logger,
+  fetch: globalThis.fetch,
 };
 
 try {
   process.exitCode = await run(process.argv.slice(2), {
     // The app's provider router: each route goes to its model's provider. Content
     // capture is off whatever `.env` says: eval spans carry ids only.
-    aiClientFor: createEvalAiClientFor(config, {
-      anthropic: (apiKey, evalConfig) =>
-        createAnthropicAiClient(apiKey, { ...adapterDeps, config: evalConfig }),
-      groq: (apiKey, evalConfig) =>
-        createGroqAiClient(apiKey, { ...adapterDeps, config: evalConfig, fetch: globalThis.fetch }),
-    }),
+    aiClientFor: createEvalAiClientFor(
+      config,
+      perProvider(
+        (provider) => (apiKey, evalConfig) =>
+          ADAPTERS[provider](apiKey, { ...adapterDeps, config: evalConfig }),
+      ),
+    ),
     // Builds the judge's client on its first call, after the command has checked the key.
     judgeFor: createJudgeFor(config, { tracerProvider: telemetry.tracerProvider }),
     rootDir: process.cwd(),

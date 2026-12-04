@@ -1,5 +1,6 @@
 import { DEFAULT_PORT } from "../shared/server";
 import { USAGE_LIMIT_TIME_ZONE } from "../shared/usage-limit";
+import { MODEL_PROVIDERS, PROVIDERS, type ApiKeys } from "./ai-client-factory";
 import { loadAiConfig, type AiConfig } from "./ai/config";
 
 export type Environment = "development" | "production" | "test";
@@ -42,8 +43,7 @@ export function loadConfig(env: Env): Config {
   return {
     port: parsePort(optional(env.PORT)),
     environment,
-    anthropicApiKey: optional(env.ANTHROPIC_API_KEY),
-    groqApiKey: optional(env.GROQ_API_KEY),
+    ...apiKeysFrom(env),
     otlpEndpoint: optional(env.OTEL_EXPORTER_OTLP_ENDPOINT?.replace(/\/+$/, "")),
     captureContent:
       environment !== "production" &&
@@ -52,6 +52,15 @@ export function loadConfig(env: Env): Config {
     ipFloor: { ...DEFAULT_IP_FLOOR },
     usageLimit: { ...DEFAULT_USAGE_LIMIT },
   };
+}
+
+/** Each provider's key from its env variable; `undefined` when unset or blank. */
+export function apiKeysFrom(env: Env): ApiKeys {
+  const keys = MODEL_PROVIDERS.map((provider) => {
+    const { configKey, keyVariable } = PROVIDERS[provider];
+    return [configKey, optional(env[keyVariable])];
+  });
+  return Object.fromEntries(keys) as ApiKeys;
 }
 
 function optional(value: string | undefined): string | undefined {

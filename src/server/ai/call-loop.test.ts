@@ -125,7 +125,7 @@ describe("the call loop", () => {
       await wait(45_000, context.signal);
       context.responded(200);
       await wait(1_000_000, context.signal);
-      return { output: "{}", stopReason: "end_turn", usage: USAGE, ...noIds };
+      return { output: "{}", stopReason: "end_turn", ...noIds };
     };
 
     const call = settle(
@@ -163,10 +163,11 @@ describe("the call loop", () => {
 
   it("names its spans after the provider", async () => {
     const { loop, spans } = setUpLoop();
-    const done: Attempt<string> = async function* () {
+    const done: Attempt<string> = async function* (context) {
       await Promise.resolve();
       yield* [];
-      return { output: "{}", stopReason: "end_turn", usage: USAGE, ...noIds };
+      context.usage(USAGE);
+      return { output: "{}", stopReason: "end_turn", ...noIds };
     };
 
     const { result } = await settle(callModel(loop, plan(done)));

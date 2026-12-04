@@ -200,7 +200,7 @@ function flagsFor(before: StoredSummary, now: CaseSummary, sameJudge: boolean): 
   }
 
   if (
-    now.costUsd !== null &&
+    // A stored baseline may predate the catalog rule and hold no cost.
     before.costUsd !== null &&
     rose(before.costUsd.mean, now.costUsd.mean)
   ) {

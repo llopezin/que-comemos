@@ -31,7 +31,7 @@ const tagsFor = (runId: string, recipesModel: string, chatModel: string): Tags =
 interface RunSpec {
   gate?: boolean;
   checks?: Partial<Record<CheckName, boolean>>;
-  costUsd?: number | null;
+  costUsd?: number;
   latencyMs?: number;
   ttftMs?: number | null;
   /** Per judged card, the scores per criterion. */
@@ -49,7 +49,7 @@ const runRecord = (index: number, spec: RunSpec): RunRecord => ({
   discarded: 0,
   cardsShown: [],
   usage: ZERO_USAGE,
-  costUsd: spec.costUsd === undefined ? 0.01 : spec.costUsd,
+  costUsd: spec.costUsd ?? 0.01,
   ttftMs: spec.ttftMs === undefined ? 500 : spec.ttftMs,
   latencyMs: spec.latencyMs ?? 1000,
   calls: [],
@@ -277,9 +277,9 @@ describe("pnpm eval:compare", () => {
     expect(row(stdout, "Coste por turno de adaptación")).toEqual(["0.0050 USD", "0.0050 USD"]);
   });
 
-  it("shows a dash where a variant ran no case of a route, and «sin precio» for an unpriced model", async () => {
+  it("shows a dash where a variant ran no case of a route, and «sin precio» for an older report with no price", async () => {
     const a = await writeReport("a.json", reportA());
-    const onlyProposals = buildReport(
+    const built = buildReport(
       new Date("2026-12-03T12:00:00Z"),
       tagsFor("20261203T120000Z-ccc3333", "modelo-sin-precio", "claude-sonnet-5-5"),
       [
@@ -287,10 +287,18 @@ describe("pnpm eval:compare", () => {
           "01-lista-normal",
           "recipes",
           [],
-          [{ checks: { schema_valid: true }, costUsd: null, ttftMs: null }],
+          [{ checks: { schema_valid: true }, ttftMs: null }],
         ),
       ],
     );
+    // A report written before every model had to be catalogued could hold a null cost.
+    const onlyProposals = {
+      ...built,
+      cases: built.cases.map((c) => ({
+        ...c,
+        runs: c.runs.map((r) => ({ ...r, costUsd: null })),
+      })),
+    };
     const c = await writeReport("c.json", onlyProposals);
 
     const { exitCode, stdout } = await compare([a, c]);

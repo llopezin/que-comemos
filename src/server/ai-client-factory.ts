@@ -12,13 +12,33 @@ export type AiClientFactory = (model: string) => AiClient;
 /** Builds one provider's real client from its API key. Only main.ts passes real ones. */
 export type ProviderClientBuilders = Readonly<Record<ModelProvider, (apiKey: string) => AiClient>>;
 
-/** The env variable holding each provider's key. */
-export const API_KEY_VARIABLES = {
-  anthropic: "ANTHROPIC_API_KEY",
-  groq: "GROQ_API_KEY",
-} as const satisfies Record<ModelProvider, string>;
+/**
+ * Each provider's key wiring: the env variable that holds it and the Config
+ * field it is loaded into. The factory, the Config loader, the eval key check
+ * and the judges all read it from here.
+ */
+export const PROVIDERS = {
+  anthropic: { keyVariable: "ANTHROPIC_API_KEY", configKey: "anthropicApiKey" },
+  groq: { keyVariable: "GROQ_API_KEY", configKey: "groqApiKey" },
+} as const satisfies Record<ModelProvider, { keyVariable: string; configKey: keyof Config }>;
 
-export type ApiKeyVariable = (typeof API_KEY_VARIABLES)[ModelProvider];
+/** Every provider, in the table's order. */
+export const MODEL_PROVIDERS = Object.keys(PROVIDERS) as ModelProvider[];
+
+export type ApiKeyVariable = (typeof PROVIDERS)[ModelProvider]["keyVariable"];
+
+/** The Config fields that hold the providers' keys. */
+export type ApiKeys = Pick<Config, (typeof PROVIDERS)[ModelProvider]["configKey"]>;
+
+/** A record with one entry per provider. */
+export function perProvider<T>(entry: (provider: ModelProvider) => T): Record<ModelProvider, T> {
+  return Object.fromEntries(MODEL_PROVIDERS.map((p) => [p, entry(p)])) as Record<ModelProvider, T>;
+}
+
+/** `provider`'s key in `keys`, when it is set. */
+export function apiKeyOf(keys: Partial<ApiKeys>, provider: ModelProvider): string | undefined {
+  return keys[PROVIDERS[provider].configKey];
+}
 
 /** Thrown the first time a provider's client is needed when its key is not configured. */
 export class MissingApiKeyError extends Error {
@@ -33,7 +53,7 @@ export class MissingApiKeyError extends Error {
   }
 }
 
-type FactoryConfig = Pick<Config, "anthropicApiKey" | "groqApiKey"> & {
+type FactoryConfig = ApiKeys & {
   ai: Pick<Config["ai"], "recipesModel" | "adaptationModel">;
 };
 
@@ -49,18 +69,14 @@ export function createAiClientFactory(
   config: FactoryConfig,
   builders: ProviderClientBuilders,
 ): AiClientFactory {
-  const keys: Record<ModelProvider, string | undefined> = {
-    anthropic: config.anthropicApiKey,
-    groq: config.groqApiKey,
-  };
   const clients = new Map<ModelProvider, AiClient>();
 
   function clientFor(model: string): AiClient {
     const provider = providerOf(model);
     const built = clients.get(provider);
     if (built !== undefined) return built;
-    const apiKey = keys[provider];
-    if (apiKey === undefined) throw new MissingApiKeyError(API_KEY_VARIABLES[provider]);
+    const apiKey = apiKeyOf(config, provider);
+    if (apiKey === undefined) throw new MissingApiKeyError(PROVIDERS[provider].keyVariable);
     const client = builders[provider](apiKey);
     clients.set(provider, client);
     return client;
@@ -73,8 +89,13 @@ export function createAiClientFactory(
       clientFor(config.ai.adaptationModel).adaptRecipe(input, options),
   };
 
-  return (model) => {
+  /** The deliberate key check: builds `model`'s provider now, or throws `MissingApiKeyError`. */
+  function requireClientFor(model: string): void {
     clientFor(model);
+  }
+
+  return (model) => {
+    requireClientFor(model);
     return router;
   };
 }
