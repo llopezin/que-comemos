@@ -164,7 +164,8 @@ pnpm eval -- --update-baseline              # si pasa, convierte esta ejecución
 
 - **`--runs <n>`:** ejecuciones por caso (por defecto, 3). Se ejecutan de 3 en 3.
 - **`--case <id>`:** solo ese caso (el `id` del YAML, p. ej. `01-lista-normal`).
-- **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo sin precio pasado con estas opciones se ejecuta y sale como «sin precio»; en cambio, si `RECIPES_MODEL` o `ADAPTATION_MODEL` nombran un modelo sin precio, `pnpm eval` se para al arrancar, igual que el servidor.
+- **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo que no está en el catálogo de modelos para el comando con un error de uso, antes de ninguna llamada.
+- **`--judge <id>`:** el modelo del juez (por defecto, `claude-opus-5-5`). También vale un modelo de Groq del catálogo, p. ej. `openai/gpt-oss-120b`. Solo se pide la clave de los proveedores que usan los modelos de la ejecución y el juez.
 - **`--update-baseline`:** ver [Baseline](#baseline-y-avisos). No se puede combinar con `--case`.
 
 Cada caso pasa por los mismos casos de uso del servidor que una petición real (validación con Zod, llamada de corrección, Allergen Check, descarte y regeneración), pero sin el límite por IP ni el límite de uso. Por ejecución se comprueba en código el esquema, el número de fichas, que lo que hay salga de la lista y lo propio de cada caso (adaptación aplicada, exclusiones veganas, inyección, alérgeno oculto). Un juez (Claude Opus 5.5) puntúa del 1 al 5 los pasos, las cantidades y, en la adaptación, si cumple lo pedido; una ficha pasa con un 4 o más en cada criterio.
@@ -201,6 +202,7 @@ Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja u
 
    ```sh
    pnpm eval:calibrate
+   pnpm eval:calibrate -- --judge openai/gpt-oss-120b   # calibra otro modelo de juez
    ```
 
    Ejecuta el juez 3 veces por entrada y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.

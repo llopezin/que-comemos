@@ -5,8 +5,15 @@
 import { readdir, readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { EXIT_NOT_CALIBRATED, EXIT_OK, EXIT_USAGE, missingApiKey } from "./common";
-import { JudgeError, type Judge } from "./judge/judge";
+import {
+  EXIT_NOT_CALIBRATED,
+  EXIT_OK,
+  EXIT_USAGE,
+  missingApiKeys,
+  missingApiKeysMessage,
+  uncataloguedModel,
+} from "./common";
+import { JUDGE_MODEL, JudgeError, type Judge } from "./judge/judge";
 import { JUDGE_CRITERIA, PASS_SCORE, RUBRIC_VERSION, type JudgeCriterion } from "./judge/rubric";
 import { CRITERION_LABELS } from "./report";
 import {
@@ -20,11 +27,17 @@ import {
 export const CALIBRATION_DIR = path.join("evals", "calibration");
 
 /** The flags `pnpm eval:calibrate` accepts, as `parseArgs` reads them. */
-export const CALIBRATE_OPTIONS = { append: { type: "string" } } as const;
+export const CALIBRATE_OPTIONS = {
+  append: { type: "string" },
+  judge: { type: "string" },
+} as const;
 
 export interface CalibrateDeps {
-  /** The real one is the Anthropic judge in `judge/`. */
-  judge: Judge;
+  /**
+   * The judge to calibrate, for a catalogued judge model. The real one picks
+   * the Anthropic or Groq judge in `judge/` by the model's provider.
+   */
+  judgeFor(model: string): Judge;
   /** The repo root: the calibration set is read from `evals/calibration/`. */
   rootDir: string;
   stdout: { write(text: string): void };
@@ -42,9 +55,10 @@ const TOLERANCE = 1;
 export async function run(argv: readonly string[], deps: CalibrateDeps): Promise<number> {
   const args = argv[0] === "--" ? argv.slice(1) : [...argv];
   let append: string | undefined;
+  let judge: string | undefined;
   try {
     ({
-      values: { append },
+      values: { append, judge },
     } = parseArgs({
       args,
       options: CALIBRATE_OPTIONS,
@@ -58,9 +72,16 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
     return EXIT_USAGE;
   }
 
+  const judgeModel = judge === undefined || judge.trim() === "" ? JUDGE_MODEL : judge.trim();
+  const uncatalogued = uncataloguedModel("--judge", judgeModel);
+  if (uncatalogued !== undefined) {
+    deps.stdout.write(`${uncatalogued}\n`);
+    return EXIT_USAGE;
+  }
+
   try {
     if (append !== undefined) return await appendReview(append, deps);
-    return await calibrate(deps);
+    return await calibrate(judgeModel, deps);
   } catch (error) {
     if (!(error instanceof ReviewFileError)) throw error;
     deps.stdout.write(`${error.message}\n`);
@@ -77,7 +98,7 @@ interface Verdict {
   reasons: string;
 }
 
-async function calibrate(deps: CalibrateDeps): Promise<number> {
+async function calibrate(judgeModel: string, deps: CalibrateDeps): Promise<number> {
   const entries = (await loadCalibrationSet(deps.rootDir)).flatMap((f) => f.entries);
   if (entries.length === 0) {
     deps.stdout.write(
@@ -85,21 +106,21 @@ async function calibrate(deps: CalibrateDeps): Promise<number> {
     );
     return EXIT_OK;
   }
-  if (missingApiKey(deps.env)) {
-    deps.stdout.write(
-      "Falta ANTHROPIC_API_KEY. La calibración llama a la API real de Claude: añade la clave a .env y vuelve a ejecutar `pnpm eval:calibrate`.\n",
-    );
+  const missing = missingApiKeys(deps.env, [judgeModel]);
+  if (missing.length > 0) {
+    deps.stdout.write(`${missingApiKeysMessage(missing, "pnpm eval:calibrate")}\n`);
     return EXIT_USAGE;
   }
 
+  const judge = deps.judgeFor(judgeModel);
   const verdicts: Verdict[] = [];
-  for (const entry of entries) verdicts.push(await judgeEntry(entry, deps.judge));
+  for (const entry of entries) verdicts.push(await judgeEntry(entry, judge));
 
   const agreeing = verdicts.filter((v) => v.agrees).length;
   const calibrated = agreeing * AGREEMENT_DENOMINATOR >= entries.length * AGREEMENT_NUMERATOR;
   const percent = Math.floor((agreeing / entries.length) * 100);
   const lines = [
-    `# Calibración del juez \`${RUBRIC_VERSION}\` con \`${deps.judge.model}\``,
+    `# Calibración del juez \`${RUBRIC_VERSION}\` con \`${judge.model}\``,
     "",
     `${String(entries.length)} entradas, ${String(JUDGE_RUNS)} ejecuciones del juez por entrada (se toma la mediana).`,
     "",
