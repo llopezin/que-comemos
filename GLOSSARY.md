@@ -37,7 +37,7 @@ Whoever uses the app from one browser, known only by an anonymous id; there are 
 _Avoid_: user, account, session, visitor
 
 **Usage Limit** *(límite de uso)*:
-The most a **Person** may spend on Claude in one day, counted as estimated cost.
+The most a **Person** may spend on model calls in one day, whichever **Model provider** answers, counted as estimated cost.
 _Avoid_: quota, rate limit, credits
 
 ### Safety
@@ -61,11 +61,15 @@ _Avoid_: filtered recipe, blocked recipe
 ### Model
 
 **AI Client** *(cliente de IA)*:
-The single part of the app that talks to Claude, behind the app's own interface, so the model can be changed or replaced by a test double. The model judge used by the evals is not part of the app and does not go through it.
-_Avoid_: LLM service, Claude wrapper, provider
+The single part of the app that talks to the **Model provider** (Claude or Groq), behind the app's own interface, so the model can be changed or replaced by a test double. The model judge used by the evals is not part of the app and does not go through it.
+_Avoid_: LLM service, Claude wrapper
+
+**Model provider** *(proveedor del modelo)*:
+The company whose API runs a model the **AI Client** calls: Anthropic (Claude) or Groq. Each model belongs to one, so choosing a model chooses its provider.
+_Avoid_: vendor, backend, API
 
 **Eval Case** *(caso de evaluación)*:
-One fixed, versioned input (**Ingredient List**, **Allergy Profile**, optionally an **Adaptation** request) with the criteria its output must meet, run against real Claude.
+One fixed, versioned input (**Ingredient List**, **Allergy Profile**, optionally an **Adaptation** request) with the criteria its output must meet, run against a real model.
 _Avoid_: test case, fixture, sample
 
 **Eval Run** *(ejecución de evals)*:
