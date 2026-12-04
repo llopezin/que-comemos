@@ -56,14 +56,18 @@ function proposal(usage: Usage): Script {
 
 function setup(
   scripts: readonly Script[],
-  options: { recipesModel?: string; ipFloorLimit?: number } = {},
+  options: { recipesModel?: string; adaptationModel?: string; ipFloorLimit?: number } = {},
 ) {
   const ai = createFakeAiClient(scripts);
   const base = loadConfig({});
   // Spread past loadConfig, which refuses an unpriced model.
   const config = {
     ...base,
-    ai: { ...base.ai, recipesModel: options.recipesModel ?? base.ai.recipesModel },
+    ai: {
+      ...base.ai,
+      recipesModel: options.recipesModel ?? base.ai.recipesModel,
+      adaptationModel: options.adaptationModel ?? base.ai.adaptationModel,
+    },
     ipFloor: { ...base.ipFloor, limit: options.ipFloorLimit ?? base.ipFloor.limit },
   };
   const logLines: string[] = [];
@@ -262,6 +266,72 @@ describe("charging the Usage Limit (row 11)", () => {
       expect(line).not.toContain(ANA);
       expect(line).not.toContain("huevos");
     }
+  });
+});
+
+// Groq reports usage only at the end, so the Groq adapter estimates the usage
+// of a call aborted before it (adapter seam: groq-usage-estimate.test.ts).
+// The route charges that estimate like any reported usage.
+describe("charging an aborted Groq call its estimated usage", () => {
+  const GROQ = "openai/gpt-oss-120b";
+
+  function inputTokens(count: number): Usage {
+    return { ...outputTokens(0), inputTokens: count };
+  }
+
+  it("charges a proposal aborted before the response the estimate's cost", async () => {
+    // 800,000 estimated input tokens on gpt-oss-120b at $0.33 per million: $0.264.
+    const { ai, openProposal, propose } = setup(
+      [[hangUntilAbort({ usage: inputTokens(800_000) })]],
+      { recipesModel: GROQ },
+    );
+    const controller = new AbortController();
+
+    const res = await openProposal(ANA, controller.signal);
+    await expect.poll(() => ai.calls.length).toBe(1);
+    controller.abort();
+    expect(await res.text()).toBe("");
+
+    expect((await propose(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("charges a chat turn stopped mid-stream the estimate's cost", async () => {
+    // 400,000 estimated output tokens at $0.71 per million: $0.284.
+    const { ai, openChat, chat } = setup(
+      [[text("Sí, "), hangUntilAbort({ usage: outputTokens(400_000) })]],
+      { adaptationModel: GROQ },
+    );
+    const controller = new AbortController();
+
+    const res = await openChat(ANA, controller.signal);
+    if (res.body === null) throw new Error("no body");
+    const reader = res.body.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel();
+
+    expect((await chat(ANA)).status).toBe(429);
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("leaves a Person under the cap when the estimate costs less", async () => {
+    // 300,000 estimated output tokens: $0.213, under the $0.25 cap.
+    const { ai, openChat, chat } = setup(
+      [[text("Sí, "), hangUntilAbort({ usage: outputTokens(300_000) })], reply(outputTokens(0))],
+      { adaptationModel: GROQ },
+    );
+    const controller = new AbortController();
+
+    const res = await openChat(ANA, controller.signal);
+    if (res.body === null) throw new Error("no body");
+    const reader = res.body.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel();
+
+    expect((await chat(ANA)).status).toBe(200);
+    expect(ai.calls).toHaveLength(2);
   });
 });
 
