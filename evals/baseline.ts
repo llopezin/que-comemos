@@ -52,6 +52,8 @@ const statSchema = z.object({ mean: z.number(), p50: z.number() });
 /** What the comparison reads of a Baseline; the rest of the file is kept as written. */
 const baselineSchema = z.looseObject({
   runId: z.string(),
+  /** Only the judge model is read: judge flags compare only under the same judge. */
+  tags: z.looseObject({ judge: z.looseObject({ model: z.string() }) }),
   reviewFile: z.string(),
   cases: z.array(
     z.looseObject({
@@ -109,6 +111,11 @@ export type CaseComparison =
 export interface Comparison {
   /** `null` when there is no Baseline: «sin referencia». */
   baselineRunId: string | null;
+  /**
+   * When another judge model scored the Baseline, it and the run's: the
+   * judge flags are left out. `null` when the judge models match.
+   */
+  otherJudge: { baseline: string; run: string } | null;
   cases: CaseComparison[];
   /** The Baseline's review file while any of its human scores is blank. */
   pendingReview: string | null;
@@ -119,7 +126,10 @@ export async function compareWithBaseline(
   report: Report,
   baseline: StoredBaseline | null,
 ): Promise<Comparison> {
-  if (baseline === null) return { baselineRunId: null, cases: [], pendingReview: null };
+  if (baseline === null) {
+    return { baselineRunId: null, otherJudge: null, cases: [], pendingReview: null };
+  }
+  const sameJudge = baseline.tags.judge.model === report.tags.judge.model;
   const cases = report.cases.map((c): CaseComparison => {
     const before = baseline.cases.find((b) => b.id === c.id);
     if (before === undefined) return { id: c.id, status: "no_reference" };
@@ -131,10 +141,17 @@ export async function compareWithBaseline(
         baselineVersion: before.version,
       };
     }
-    return { id: c.id, status: "compared", flags: flagsFor(before.summary, c.summary) };
+    return {
+      id: c.id,
+      status: "compared",
+      flags: flagsFor(before.summary, c.summary, sameJudge),
+    };
   });
   return {
     baselineRunId: baseline.runId,
+    otherJudge: sameJudge
+      ? null
+      : { baseline: baseline.tags.judge.model, run: report.tags.judge.model },
     cases,
     pendingReview: (await reviewPending(rootDir, baseline.reviewFile)) ? baseline.reviewFile : null,
   };
@@ -149,7 +166,8 @@ async function reviewPending(rootDir: string, reviewFile: string): Promise<boole
   }
 }
 
-function flagsFor(before: StoredSummary, now: CaseSummary): string[] {
+/** Judge means are compared only when `sameJudge`: another judge's scores aren't a reference. */
+function flagsFor(before: StoredSummary, now: CaseSummary, sameJudge: boolean): string[] {
   const flags: string[] = [];
 
   const passRates: [string, number, number | undefined][] = [
@@ -171,7 +189,8 @@ function flagsFor(before: StoredSummary, now: CaseSummary): string[] {
     }
   }
 
-  for (const [criterion, stats] of Object.entries(now.judge?.criteria ?? {})) {
+  const judged = sameJudge ? Object.entries(now.judge?.criteria ?? {}) : [];
+  for (const [criterion, stats] of judged) {
     const meanBefore = before.judge?.criteria[criterion]?.mean;
     if (meanBefore === undefined) continue;
     if (meanBefore - stats.mean >= JUDGE_DROP_THRESHOLD - EPSILON) {
@@ -212,6 +231,12 @@ export function renderComparison(comparison: Comparison): string {
     return `Baseline: sin referencia. No hay \`${BASELINE_PATH}\` todavía: se crea con \`pnpm eval -- --update-baseline\`.\n\n`;
   }
   const lines = [`## Comparación con la Baseline \`${comparison.baselineRunId}\``, ""];
+  if (comparison.otherJudge !== null) {
+    lines.push(
+      `La Baseline se puntuó con otro juez (\`${comparison.otherJudge.baseline}\`; esta ejecución, \`${comparison.otherJudge.run}\`): se omiten los avisos del juez.`,
+      "",
+    );
+  }
   for (const c of comparison.cases) {
     switch (c.status) {
       case "no_reference":
