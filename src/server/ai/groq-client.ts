@@ -9,14 +9,18 @@
 // Recipes are one non-streamed call with a strict `json_schema` response
 // format: Groq doesn't stream structured outputs. The whole response is
 // bounded by `nonStreamTimeoutMs`.
+//
+// The Adaptation Chat is one live streamed call with the `update_recipe`
+// tool: text reaches the caller as it arrives, under the first-byte and
+// stall timers.
 import type { Attributes, MeterProvider, TracerProvider } from "@opentelemetry/api";
 import {
   ZERO_USAGE,
+  type AdaptRecipeInput,
   type AiCallOptions,
   type AiClient,
   type AiClientErrorKind,
   type AiClientEvent,
-  type AiStream,
   type ProposeRecipesInput,
   type StopReason,
   type Usage,
@@ -34,6 +38,7 @@ import {
 } from "./call-loop";
 import type { Effort } from "./config";
 import { ATTR, createGenAiInstruments, TELEMETRY_SCOPE } from "./genai-telemetry";
+import * as adaptation from "./prompts/adaptation";
 import * as recipes from "./prompts/recipes";
 import { repairOf } from "./repair";
 import { RECIPES_OUTPUT_SCHEMA } from "./wire-schema";
@@ -66,7 +71,7 @@ export function createGroqAiClient(apiKey: string, deps: GroqAiClientDeps): AiCl
 
   return {
     proposeRecipes: (input, options) => proposeRecipes(adapter, input, options),
-    adaptRecipe: () => chatNotBuilt(),
+    adaptRecipe: (input, options) => adaptRecipe(adapter, input, options),
   };
 }
 
@@ -74,15 +79,6 @@ interface Adapter extends CallLoop {
   apiKey: string;
   fetch: typeof globalThis.fetch;
   config: Config;
-}
-
-/** The Adaptation Chat on Groq is its own ticket: until then the route fails loudly. */
-function chatNotBuilt(): AiStream {
-  return {
-    [Symbol.asyncIterator]: () => ({
-      next: () => Promise.reject(new Error("The Adaptation Chat on Groq is not built yet")),
-    }),
-  };
 }
 
 /** Groq's `reasoning_effort` stops at `high`. */
@@ -126,6 +122,62 @@ async function* proposeRecipes(
     },
   });
   yield { type: "output", value: toOutput(result.output) };
+  yield { type: "done", stopReason: result.stopReason, usage };
+}
+
+/** The `update_recipe` tool, best effort: Groq doesn't document `strict` on functions. */
+const UPDATE_RECIPE_TOOL = {
+  type: "function",
+  function: {
+    name: adaptation.UPDATE_RECIPE_TOOL_NAME,
+    description: adaptation.UPDATE_RECIPE_TOOL_DESCRIPTION,
+    parameters: adaptation.UPDATE_RECIPE_INPUT_SCHEMA,
+  },
+};
+
+async function* adaptRecipe(
+  adapter: Adapter,
+  input: AdaptRecipeInput,
+  { signal }: AiCallOptions,
+): AsyncGenerator<AiClientEvent> {
+  const { ai } = adapter.config;
+  const request = {
+    model: ai.adaptationModel,
+    stream: true,
+    messages: [
+      { role: "system", content: adaptation.system },
+      { role: "user", content: adaptation.render(input) },
+    ],
+    tools: [UPDATE_RECIPE_TOOL],
+    // Never forced, the correction call included, as on Claude. The prompt asks.
+    tool_choice: "auto",
+    // gpt-oss makes no parallel calls; the adapter reads one tool call only.
+    parallel_tool_calls: false,
+    max_completion_tokens: ai.adaptationMaxTokens,
+    reasoning_effort: reasoningEffort(ai.adaptationEffort),
+  };
+  // Live: text and `output_started` reach the caller as they arrive.
+  const { result, usage } = yield* callModel(adapter, {
+    provider: GROQ,
+    model: request.model,
+    maxTokens: request.max_completion_tokens,
+    reasoningLevel: ai.adaptationEffort,
+    outputType: "text",
+    prompt: {
+      [ATTR.promptName]: adaptation.PROMPT_NAME,
+      [ATTR.promptVersion]: adaptation.PROMPT_VERSION,
+      [ATTR.repair]: input.correction === undefined ? "initial" : "correction",
+    },
+    signal,
+    live: true,
+    timing: { streamed: true },
+    attempt: (context) => streamAttempt(adapter, request, context),
+  });
+  // A text-only reply has no output at all. A tool call cut by `length`
+  // still passes up what arrived, for the use case to reject.
+  if (result.output.toolArguments !== undefined) {
+    yield { type: "output", value: parseOrRaw(result.output.toolArguments) };
+  }
   yield { type: "done", stopReason: result.stopReason, usage };
 }
 
@@ -344,4 +396,169 @@ function retryAfterMs(headers: Headers): number | undefined {
   if (value === null || value.trim() === "") return undefined;
   const seconds = Number(value);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
+/** The parsed JSON, or the raw string when it doesn't parse. Never throws. */
+function parseOrRaw(json: string): unknown {
+  try {
+    return JSON.parse(json) as unknown;
+  } catch {
+    return json;
+  }
+}
+
+/** What one streamed attempt read. */
+interface StreamOutput {
+  text: string;
+  /** The `update_recipe` arguments as streamed, if the tool was called. */
+  toolArguments: string | undefined;
+}
+
+/** A failure inside a 200 stream: a fixed type, never Groq's own text (ADR 0003). */
+function streamFailure(errorType: string): AttemptFailure {
+  return new AttemptFailure("stream_interrupted", { errorType });
+}
+
+/**
+ * One streamed request, read to `[DONE]`. Yields text deltas and
+ * `output_started` as they arrive, never reasoning, and returns what it
+ * read. Throws an `AttemptFailure`.
+ */
+async function* streamAttempt(
+  adapter: Adapter,
+  request: Record<string, unknown>,
+  context: AttemptContext,
+): AsyncGenerator<LiveEvent, AttemptResult<StreamOutput>> {
+  let response: Response;
+  try {
+    response = await adapter.fetch(GROQ_CHAT_COMPLETIONS_URL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${adapter.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(request),
+      signal: context.signal,
+    });
+    context.responded(response.status);
+  } catch (error) {
+    // A connection error, or an abort: the loop tells the caller's abort and its timers apart.
+    throw streamFailure(errorName(error));
+  }
+  const requestId = response.headers.get("x-request-id") ?? undefined;
+  if (!response.ok) {
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw streamFailure(errorName(error));
+    }
+    throw httpFailure(response, text, requestId);
+  }
+  if (response.body === null) throw streamFailure("malformed_response");
+
+  let usage: Usage = ZERO_USAGE;
+  let text = "";
+  let toolIndex: number | undefined;
+  let toolArguments: string | undefined;
+  let stopReason: StopReason | undefined;
+  let responseId: string | undefined;
+  let responseModel: string | undefined;
+
+  const reader = response.body.getReader();
+  try {
+    for await (const data of sseData(reader)) {
+      context.eventStarted();
+      if (data === "[DONE]") break;
+      const body = parseObject(data);
+      if (body === undefined) throw streamFailure("malformed_chunk");
+      const groq = asObject(body.x_groq);
+      if (groq?.error !== undefined && groq.error !== null)
+        throw streamFailure("groq_stream_error");
+      if (typeof body.id === "string") responseId ??= body.id;
+      if (typeof body.model === "string") responseModel ??= body.model;
+      // Usage arrives on the final chunk only; `usage: null` elsewhere changes nothing.
+      const reported = asObject(groq?.usage) ?? asObject(body.usage);
+      if (reported !== undefined) {
+        usage = readUsage(reported);
+        context.usage(usage);
+      }
+      // A usage-only chunk may carry no choices at all.
+      const choices = Array.isArray(body.choices) ? body.choices : [];
+      const choice = asObject(choices[0]);
+      const delta = asObject(choice?.delta);
+      // `delta.reasoning` is never read: the Person never sees it.
+      const content = delta?.content;
+      if (typeof content === "string" && content !== "") {
+        text += content;
+        // Text after the tool call would break the event order, so it is not streamed.
+        if (toolIndex === undefined) {
+          context.firstChunk();
+          yield { type: "text", delta: content };
+        }
+      }
+      const toolCalls = Array.isArray(delta?.tool_calls) ? delta.tool_calls : [];
+      for (const entry of toolCalls) {
+        const call = asObject(entry);
+        const fn = asObject(call?.function);
+        if (call === undefined || typeof call.index !== "number") continue;
+        if (toolIndex === undefined && fn?.name === adaptation.UPDATE_RECIPE_TOOL_NAME) {
+          toolIndex = call.index;
+          toolArguments = "";
+          context.firstChunk();
+          yield { type: "output_started" };
+        }
+        if (call.index === toolIndex && typeof fn?.arguments === "string") {
+          toolArguments = (toolArguments ?? "") + fn.arguments;
+        }
+      }
+      const finishReason = choice?.finish_reason;
+      if (typeof finishReason === "string") stopReason = STOP_REASONS[finishReason] ?? stopReason;
+      context.eventHandled();
+    }
+  } catch (error) {
+    if (error instanceof AttemptFailure) throw error;
+    throw streamFailure(errorName(error));
+  } finally {
+    // Ends the connection when the caller stops reading mid-stream (Detener).
+    reader.cancel().catch(() => undefined);
+  }
+  // A stream that ended with no finish reason was cut, whatever its end looked like.
+  if (stopReason === undefined) throw streamFailure("stream_interrupted");
+  return { output: { text, toolArguments }, stopReason, usage, responseId, responseModel };
+}
+
+/**
+ * The `data:` payloads of an SSE body, one per event. Bytes are decoded as
+ * a stream, so a character split across two reads stays whole.
+ */
+async function* sseData(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer = done ? buffer + decoder.decode() : buffer + decoder.decode(value, { stream: true });
+    buffer = buffer.replace(/\r\n?/g, "\n");
+    let end = buffer.indexOf("\n\n");
+    while (end !== -1) {
+      const data = eventData(buffer.slice(0, end));
+      buffer = buffer.slice(end + 2);
+      if (data !== undefined) yield data;
+      end = buffer.indexOf("\n\n");
+    }
+    if (done) {
+      const data = eventData(buffer);
+      if (data !== undefined) yield data;
+      return;
+    }
+  }
+}
+
+/** One SSE event's `data`, its lines joined; `undefined` for a comment or an empty event. */
+function eventData(event: string): string | undefined {
+  const lines = event
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).replace(/^ /, ""));
+  return lines.length === 0 ? undefined : lines.join("\n");
 }
