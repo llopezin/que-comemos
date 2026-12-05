@@ -77,8 +77,7 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
     return EXIT_USAGE;
   }
 
-  const concurrency =
-    concurrencyFlag === undefined ? DEFAULT_CONCURRENCY : Number(concurrencyFlag);
+  const concurrency = concurrencyFlag === undefined ? DEFAULT_CONCURRENCY : Number(concurrencyFlag);
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     deps.stdout.write(
       `--concurrency debe ser un entero positivo, no «${concurrencyFlag ?? ""}».\n`,

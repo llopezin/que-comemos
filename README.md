@@ -211,7 +211,7 @@ Solo se pide `GROQ_API_KEY`. Si omites `--judge`, el juez es Opus y hace falta t
 
 ### Baseline y avisos
 
-La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la crea la primera Eval Run ([#22](https://github.com/llopezin/que-comemos/issues/22)). Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
+La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la primera Eval Run (con Groq) falló la puerta de alérgenos en 1 de 15 ejecuciones, así que no se escribió. La crea [#79](https://github.com/llopezin/que-comemos/issues/79) cuando la puerta pase entera. Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
 
 Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja un porcentaje en al menos una ejecución, cuando la media del juez baja 0,5 o más, o cuando el coste o la latencia p50 suben un 25 % o más. Los avisos no cambian el código de salida. Los avisos del juez solo se comparan si la Baseline se puntuó con el mismo modelo de juez; si no, se omiten y el resumen lo dice. Un caso cuya `version` no coincide con la de la Baseline sale como «no comparable».
 

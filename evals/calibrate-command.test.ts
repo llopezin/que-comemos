@@ -137,7 +137,7 @@ describe("pnpm eval:calibrate", () => {
     });
     async function mostInFlight(argv: string[]): Promise<number> {
       const h = harness();
-      const inner = h.deps.judgeFor;
+      const inner = h.deps.judgeFor.bind(h.deps);
       let inFlight = 0;
       let most = 0;
       h.deps.judgeFor = (model) => {

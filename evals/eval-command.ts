@@ -398,9 +398,15 @@ function parseFlags(argv: readonly string[]): Flags | string {
 }
 
 /** The flag's value as a positive integer, its default when absent, or a Spanish error message. */
-function positiveInteger(flag: string, value: string | undefined, fallback: number): number | string {
+function positiveInteger(
+  flag: string,
+  value: string | undefined,
+  fallback: number,
+): number | string {
   const n = value === undefined ? fallback : Number(value);
-  return Number.isInteger(n) && n >= 1 ? n : `${flag} debe ser un entero positivo, no «${value ?? ""}».`;
+  return Number.isInteger(n) && n >= 1
+    ? n
+    : `${flag} debe ser un entero positivo, no «${value ?? ""}».`;
 }
 
 function nonBlank(value: string | undefined): string | undefined {
