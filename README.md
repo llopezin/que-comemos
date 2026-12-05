@@ -230,9 +230,10 @@ Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja u
    ```sh
    pnpm eval:calibrate
    pnpm eval:calibrate -- --judge openai/gpt-oss-120b   # calibra otro modelo de juez
+   pnpm eval:calibrate -- --judge openai/gpt-oss-20b --concurrency 1   # una llamada del juez cada vez
    ```
 
-   Cada modelo de juez se calibra por separado, con las mismas puntuaciones humanas. Ejecuta el juez 3 veces por entrada y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.
+   Cada modelo de juez se calibra por separado, con las mismas puntuaciones humanas. Ejecuta el juez 3 veces por entrada, a la vez salvo con `--concurrency 1` (para una cuota baja de tokens por minuto, como la del plan gratuito de Groq), y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.
 
 ### `pnpm eval:compare`
 

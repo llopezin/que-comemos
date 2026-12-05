@@ -131,6 +131,46 @@ describe("pnpm eval:calibrate", () => {
     });
   });
 
+  it("runs an entry's 3 judge calls at once by default, and one at a time with --concurrency 1", async () => {
+    await writeYaml("evals/calibration/set.yaml", {
+      entries: [entry("Tortilla", { coherent_steps: 5 })],
+    });
+    async function mostInFlight(argv: string[]): Promise<number> {
+      const h = harness();
+      const inner = h.deps.judgeFor;
+      let inFlight = 0;
+      let most = 0;
+      h.deps.judgeFor = (model) => {
+        const judge = inner(model);
+        return {
+          model,
+          judge: async (input, signal) => {
+            inFlight++;
+            most = Math.max(most, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            inFlight--;
+            return judge.judge(input, signal);
+          },
+        };
+      };
+      expect(await run(argv, h.deps)).toBe(0);
+      expect(h.calls).toHaveLength(3);
+      return most;
+    }
+
+    expect(await mostInFlight([])).toBe(3);
+    expect(await mostInFlight(["--concurrency", "1"])).toBe(1);
+  });
+
+  it.each(["0", "1.5", "dos"])("refuses --concurrency %s with a usage error", async (n) => {
+    const h = harness();
+
+    expect(await run(["--concurrency", n], h.deps)).toBe(2);
+
+    expect(h.stdout()).toContain(`--concurrency debe ser un entero positivo, no «${n}».`);
+    expect(h.calls).toEqual([]);
+  });
+
   it("is calibrated at exactly 90 % of entries agreeing", async () => {
     await calibrationSet(9, 1);
     const h = harness();
