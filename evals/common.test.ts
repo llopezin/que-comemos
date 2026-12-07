@@ -26,6 +26,14 @@ describe("the eval AI Client's config", () => {
     expect(config.ai.recipesModel).toBe("claude-haiku-5-5");
     expect(config.ai.adaptationModel).toBe("claude-sonnet-5-5");
   });
+
+  it("waits out a retry-after up to 2 minutes, where the app gives up past 10 s", () => {
+    const app = loadConfig({});
+    const config = evalAiClientConfig(app, models);
+
+    expect(app.ai.retry.retryAfterCapMs).toBe(10_000);
+    expect(config.ai.retry).toEqual({ ...app.ai.retry, retryAfterCapMs: 120_000 });
+  });
 });
 
 describe("the key check", () => {

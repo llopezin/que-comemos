@@ -31,6 +31,7 @@ export const CALIBRATION_DIR = path.join("evals", "calibration");
 export const CALIBRATE_OPTIONS = {
   append: { type: "string" },
   judge: { type: "string" },
+  concurrency: { type: "string" },
 } as const;
 
 export interface CalibrateDeps {
@@ -47,6 +48,8 @@ export interface CalibrateDeps {
 
 /** The judge runs this many times per entry; its score per criterion is the median. */
 const JUDGE_RUNS = 3;
+/** An entry's judge calls in flight at once, unless `--concurrency` says otherwise. */
+const DEFAULT_CONCURRENCY = JUDGE_RUNS;
 /** Calibrated when at least 9 in 10 entries agree. */
 const AGREEMENT_NUMERATOR = 9;
 const AGREEMENT_DENOMINATOR = 10;
@@ -57,9 +60,10 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
   const args = argv[0] === "--" ? argv.slice(1) : [...argv];
   let append: string | undefined;
   let judge: string | undefined;
+  let concurrencyFlag: string | undefined;
   try {
     ({
-      values: { append, judge },
+      values: { append, judge, concurrency: concurrencyFlag },
     } = parseArgs({
       args,
       options: CALIBRATE_OPTIONS,
@@ -73,6 +77,14 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
     return EXIT_USAGE;
   }
 
+  const concurrency = concurrencyFlag === undefined ? DEFAULT_CONCURRENCY : Number(concurrencyFlag);
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    deps.stdout.write(
+      `--concurrency debe ser un entero positivo, no «${concurrencyFlag ?? ""}».\n`,
+    );
+    return EXIT_USAGE;
+  }
+
   const judgeModel = judge === undefined || judge.trim() === "" ? JUDGE_MODEL : judge.trim();
   const uncatalogued = uncataloguedModel("--judge", judgeModel) ?? noJudge(judgeModel);
   if (uncatalogued !== undefined) {
@@ -82,7 +94,7 @@ export async function run(argv: readonly string[], deps: CalibrateDeps): Promise
 
   try {
     if (append !== undefined) return await appendReview(append, deps);
-    return await calibrate(judgeModel, deps);
+    return await calibrate(judgeModel, concurrency, deps);
   } catch (error) {
     if (!(error instanceof ReviewFileError)) throw error;
     deps.stdout.write(`${error.message}\n`);
@@ -99,7 +111,11 @@ interface Verdict {
   reasons: string;
 }
 
-async function calibrate(judgeModel: string, deps: CalibrateDeps): Promise<number> {
+async function calibrate(
+  judgeModel: string,
+  concurrency: number,
+  deps: CalibrateDeps,
+): Promise<number> {
   const entries = (await loadCalibrationSet(deps.rootDir)).flatMap((f) => f.entries);
   if (entries.length === 0) {
     deps.stdout.write(
@@ -115,7 +131,7 @@ async function calibrate(judgeModel: string, deps: CalibrateDeps): Promise<numbe
 
   const judge = deps.judgeFor(judgeModel);
   const verdicts: Verdict[] = [];
-  for (const entry of entries) verdicts.push(await judgeEntry(entry, judge));
+  for (const entry of entries) verdicts.push(await judgeEntry(entry, judge, concurrency));
 
   const agreeing = verdicts.filter((v) => v.agrees).length;
   const calibrated = agreeing * AGREEMENT_DENOMINATOR >= entries.length * AGREEMENT_NUMERATOR;
@@ -144,14 +160,20 @@ async function calibrate(judgeModel: string, deps: CalibrateDeps): Promise<numbe
  * criterion with the human: within ±1 on every criterion, and the same
  * pass/fail verdict. Any judge failure makes the entry disagree.
  */
-async function judgeEntry(entry: CalibrationEntry, judge: Judge): Promise<Verdict> {
+async function judgeEntry(
+  entry: CalibrationEntry,
+  judge: Judge,
+  concurrency: number,
+): Promise<Verdict> {
   const criteria = JUDGE_CRITERIA.filter((c) => entry.human.scores[c] !== undefined);
   const signal = new AbortController().signal;
-  const runs = await Promise.allSettled(
-    Array.from({ length: JUDGE_RUNS }, () =>
-      judge.judge({ criteria, card: entry.card, context: entry.context }, signal),
-    ),
-  );
+  const once = () => judge.judge({ criteria, card: entry.card, context: entry.context }, signal);
+  const runs: PromiseSettledResult<Awaited<ReturnType<typeof once>>>[] = [];
+  // In batches of `concurrency`: 3 at once by default, one at a time for a low token quota.
+  for (let done = 0; done < JUDGE_RUNS; done += concurrency) {
+    const batch = Math.min(concurrency, JUDGE_RUNS - done);
+    runs.push(...(await Promise.allSettled(Array.from({ length: batch }, once))));
+  }
   const failure = runs.find((r) => r.status === "rejected");
   if (failure !== undefined) {
     const error: unknown = failure.reason;

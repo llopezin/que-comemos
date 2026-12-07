@@ -75,7 +75,8 @@ export interface EvalDeps {
 }
 
 const DEFAULT_RUNS = 3;
-const CONCURRENCY = 3;
+/** Case runs in flight at once, unless `--concurrency` says otherwise. */
+const DEFAULT_CONCURRENCY = 3;
 
 export async function run(argv: readonly string[], deps: EvalDeps): Promise<number> {
   const flags = parseFlags(argv);
@@ -148,7 +149,7 @@ export async function run(argv: readonly string[], deps: EvalDeps): Promise<numb
   const jobs = cases.flatMap((evalCase) =>
     Array.from({ length: flags.runs }, (_, i) => ({ evalCase, index: i + 1 })),
   );
-  const records = await pool(jobs, CONCURRENCY, ({ evalCase, index }) =>
+  const records = await pool(jobs, flags.concurrency, ({ evalCase, index }) =>
     tracedRunCase(evalCase, index, runId, models, judge, deps),
   );
 
@@ -344,6 +345,7 @@ function outcomeRecord({ outcome }: RunResult): RunRecord["outcome"] {
 /** The flags `pnpm eval` accepts, as `parseArgs` reads them. */
 export const EVAL_OPTIONS = {
   runs: { type: "string" },
+  concurrency: { type: "string" },
   "model-recipes": { type: "string" },
   "model-chat": { type: "string" },
   judge: { type: "string" },
@@ -353,6 +355,8 @@ export const EVAL_OPTIONS = {
 
 interface Flags {
   runs: number;
+  /** `--concurrency <n>`: case runs in flight at once; 1 fits a low per-minute token quota. */
+  concurrency: number;
   modelRecipes: string | undefined;
   modelChat: string | undefined;
   /** `--judge <model>`: the judge model; Opus by default. */
@@ -378,18 +382,31 @@ function parseFlags(argv: readonly string[]): Flags | string {
   } catch (error) {
     return `Argumentos no válidos: ${error instanceof Error ? error.message : String(error)}`;
   }
-  const runs = values.runs === undefined ? DEFAULT_RUNS : Number(values.runs);
-  if (!Number.isInteger(runs) || runs < 1) {
-    return `--runs debe ser un entero positivo, no «${values.runs ?? ""}».`;
-  }
+  const runs = positiveInteger("--runs", values.runs, DEFAULT_RUNS);
+  if (typeof runs === "string") return runs;
+  const concurrency = positiveInteger("--concurrency", values.concurrency, DEFAULT_CONCURRENCY);
+  if (typeof concurrency === "string") return concurrency;
   return {
     runs,
+    concurrency,
     modelRecipes: nonBlank(values["model-recipes"]),
     modelChat: nonBlank(values["model-chat"]),
     judge: nonBlank(values.judge),
     updateBaseline: values["update-baseline"] ?? false,
     caseId: nonBlank(values.case),
   };
+}
+
+/** The flag's value as a positive integer, its default when absent, or a Spanish error message. */
+function positiveInteger(
+  flag: string,
+  value: string | undefined,
+  fallback: number,
+): number | string {
+  const n = value === undefined ? fallback : Number(value);
+  return Number.isInteger(n) && n >= 1
+    ? n
+    : `${flag} debe ser un entero positivo, no «${value ?? ""}».`;
 }
 
 function nonBlank(value: string | undefined): string | undefined {

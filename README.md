@@ -179,6 +179,7 @@ pnpm eval -- --update-baseline              # si pasa, convierte esta ejecución
 ```
 
 - **`--runs <n>`:** ejecuciones por caso (por defecto, 3). Se ejecutan de 3 en 3.
+- **`--concurrency <n>`:** cuántas ejecuciones van a la vez (por defecto, 3). Con una cuota baja de tokens por minuto, como la del plan gratuito de Groq, usa `--concurrency 1`. Las evaluaciones esperan un `retry-after` de hasta 2 minutos, donde la app se rinde a partir de 10 s, así que una ejecución limitada espera en vez de contar como fallo.
 - **`--case <id>`:** solo ese caso (el `id` del YAML, p. ej. `01-lista-normal`).
 - **`--model-recipes <id>` y `--model-chat <id>`:** cambian el modelo de cada ruta. Sin ellas, se usan `RECIPES_MODEL` y `ADAPTATION_MODEL` o sus valores por defecto. Un modelo que no está en el catálogo de modelos para el comando con un error de uso, antes de ninguna llamada.
 - **`--judge <id>`:** el modelo del juez (por defecto, `claude-opus-5-5`). También vale un modelo de Groq del catálogo, p. ej. `openai/gpt-oss-120b`. Solo se pide la clave de los proveedores que usan los modelos de la ejecución y el juez.
@@ -210,7 +211,7 @@ Solo se pide `GROQ_API_KEY`. Si omites `--judge`, el juez es Opus y hace falta t
 
 ### Baseline y avisos
 
-La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la crea la primera Eval Run ([#22](https://github.com/llopezin/que-comemos/issues/22)). Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
+La Baseline es `evals/baseline.json`, y se sube al repositorio. Todavía no existe: la primera Eval Run (con Groq) falló la puerta de alérgenos en 1 de 15 ejecuciones, así que no se escribió. La crea [#79](https://github.com/llopezin/que-comemos/issues/79) cuando la puerta pase entera. Solo la escribe `pnpm eval -- --update-baseline`, y solo si la puerta pasó en todo; si falló, no se toca. Hasta la primera vez, cada ejecución dice «sin referencia».
 
 Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja un porcentaje en al menos una ejecución, cuando la media del juez baja 0,5 o más, o cuando el coste o la latencia p50 suben un 25 % o más. Los avisos no cambian el código de salida. Los avisos del juez solo se comparan si la Baseline se puntuó con el mismo modelo de juez; si no, se omiten y el resumen lo dice. Un caso cuya `version` no coincide con la de la Baseline sale como «no comparable».
 
@@ -229,9 +230,10 @@ Cada ejecución se compara caso a caso con la Baseline y marca ⚠ cuando baja u
    ```sh
    pnpm eval:calibrate
    pnpm eval:calibrate -- --judge openai/gpt-oss-120b   # calibra otro modelo de juez
+   pnpm eval:calibrate -- --judge openai/gpt-oss-20b --concurrency 1   # una llamada del juez cada vez
    ```
 
-   Cada modelo de juez se calibra por separado, con las mismas puntuaciones humanas. Ejecuta el juez 3 veces por entrada y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.
+   Cada modelo de juez se calibra por separado, con las mismas puntuaciones humanas. Ejecuta el juez 3 veces por entrada, a la vez salvo con `--concurrency 1` (para una cuota baja de tokens por minuto, como la del plan gratuito de Groq), y toma la mediana. El juez está calibrado cuando, en al menos el 90 % de las entradas, queda a ±1 punto de tu puntuación en cada criterio y da el mismo veredicto (pasa o no pasa). Lista las entradas en las que no coincide. Sale con 0 si está calibrado o el conjunto está vacío (sin necesidad de clave), 1 si no lo está, y 2 por un error de uso. También cuesta dinero.
 
 ### `pnpm eval:compare`
 
